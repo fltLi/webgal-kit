@@ -1,4 +1,4 @@
-# WebGAL LSP
+# WebGAL Kit
 
 社区实现的 WebGAL 语言服务、编辑器和实用工具集。
 
@@ -42,9 +42,9 @@
 
 ```toml
 [dependencies]
-webgal-language-core.git = "https://github.com/fltLi/webgal-lsp"
-webgal-language-service.git = "https://github.com/fltLi/webgal-lsp"
-webgal-language-server.git = "https://github.com/fltLi/webgal-lsp"
+webgal-language-core.git = "https://github.com/fltLi/webgal-kit"
+webgal-language-service.git = "https://github.com/fltLi/webgal-kit"
+webgal-language-server.git = "https://github.com/fltLi/webgal-kit"
 ```
 
 > [!IMPORTANT]

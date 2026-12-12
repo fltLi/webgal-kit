@@ -1,7 +1,7 @@
 //! webgal-ink Tauri 后端入口。
 //!
 //! 提供四类能力:
-//! * LSP 传输: [`service::lsp::start_server`] 启动内置 WebGAL LSP 的 WebSocket 服务。
+//! * LSP 传输: [`service::lsp::start_server`] 启动内置 WebGAL 语言服务的 WebSocket 服务。
 //! * 实时预览: [`service::preview`] 启动本地静态服务器 + `/api/webgalsync` 网关。
 //! * 配音工作流: [`service::voice`] 管理 GPT-SoVITS 进程、角色库与音频处理。
 //! * 窗口外壳: [`service::browser`] 关闭 WebView 自带的右键菜单与浏览器快捷键。

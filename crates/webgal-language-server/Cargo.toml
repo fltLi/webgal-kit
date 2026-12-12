@@ -8,6 +8,7 @@ description = "WebGAL 语言服务器封装"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 path-tree.workspace = true

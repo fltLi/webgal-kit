@@ -11,7 +11,7 @@
 用法:
     python scripts/source-composition.py
     python scripts/source-composition.py --output report.html
-    python scripts/source-composition.py --root /path/to/webgal-lsp
+    python scripts/source-composition.py --root /path/to/webgal-kit
 
 输出:
     source-composition.html (默认, 写到当前工作目录)
@@ -510,7 +510,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>源码构成画像 · webgal-lsp</title>
+<title>源码构成画像 · webgal-kit</title>
 <style>
   :root {
     --bg: #f6f4ef;
@@ -768,7 +768,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <main>
   <h1>源码构成画像</h1>
   <p class="subtitle">
-    webgal-lsp · 语言分布 · 人工/AI · 按模块展开<br />
+    webgal-kit · 语言分布 · 人工/AI · 按模块展开<br />
     <span class="muted" id="root-label"></span>
   </p>
 

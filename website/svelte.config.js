@@ -17,7 +17,7 @@ const config = {
     /*
      * 资源一律用相对路径。
      *
-     * 站点发布在 `https://fltli.github.io/webgal-lsp/` 这个子路径下, 写死 `/assets/...` 会 404;
+     * 站点发布在 `https://fltli.github.io/webgal-kit/` 这个子路径下, 写死 `/assets/...` 会 404;
      * 而 `paths.base` 又要求构建期知道部署位置。`relative: true` 让 SvelteKit 按当前页面位置
      * 生成 `./assets/...`, 本地预览与线上子路径共用同一份产物。
      */

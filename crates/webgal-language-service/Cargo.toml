@@ -8,6 +8,7 @@ description = "WebGAL 语言服务"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 count = { workspace = true, features = ["hash"] }

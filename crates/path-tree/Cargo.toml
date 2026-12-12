@@ -8,6 +8,7 @@ description = "基于二分查找的分段虚拟路径路径树"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 derive_more.workspace = true

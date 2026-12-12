@@ -1,48 +1,48 @@
 {
   "tagName": "v0.7.0",
-  "name": "WebGAL LSP v0.7.0",
+  "name": "WebGAL Kit v0.7.0",
   "publishedAt": "2026-12-05T00:00:00Z",
-  "htmlUrl": "https://github.com/fltLi/webgal-lsp/releases/latest",
+  "htmlUrl": "https://github.com/fltLi/webgal-kit/releases/latest",
   "assets": [
     {
       "name": "ink-0.7.0-windows-x86_64.zip",
       "size": 8123456,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "ink-0.7.0-macos-aarch64.zip",
       "size": 9876543,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "ink-0.7.0-macos-x86_64.zip",
       "size": 10456789,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "ink-0.7.0-linux-x86_64.tar.gz",
       "size": 85432109,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "kit-0.7.0-windows-x86_64.zip",
       "size": 2345678,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "kit-0.7.0-macos-aarch64.tar.gz",
       "size": 2123456,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "kit-0.7.0-macos-x86_64.tar.gz",
       "size": 2456789,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     },
     {
       "name": "kit-0.7.0-linux-x86_64.tar.gz",
       "size": 2567890,
-      "browserDownloadUrl": "https://github.com/fltLi/webgal-lsp/releases/latest"
+      "browserDownloadUrl": "https://github.com/fltLi/webgal-kit/releases/latest"
     }
   ]
 }

@@ -8,6 +8,7 @@ description = "WebGAL 项目模拟执行诊断"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [features]
 default = []

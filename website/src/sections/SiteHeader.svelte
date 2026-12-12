@@ -10,7 +10,7 @@
 <header class="site-header">
   <a class="brand" href="#top">
     <img class="brand-icon" src="icon.svg" alt="" width="28" height="28" />
-    <span class="brand-name">WebGAL LSP</span>
+    <span class="brand-name">WebGAL Kit</span>
   </a>
   <nav class="site-nav">
     {#each NAV_ITEMS as item (item.href)}

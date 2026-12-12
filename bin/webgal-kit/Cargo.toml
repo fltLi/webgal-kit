@@ -8,6 +8,7 @@ description = "WebGAL 工具链命令行"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 webgal-language-core.workspace = true

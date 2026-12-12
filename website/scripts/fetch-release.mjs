@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import { MIN_RELEASE_VERSION, meetsMinimumVersion } from '../src/lib/release.ts';
 
-const REPOSITORY = process.env.GITHUB_REPOSITORY ?? 'fltLi/webgal-lsp';
+const REPOSITORY = process.env.GITHUB_REPOSITORY ?? 'fltLi/webgal-kit';
 const API_URL = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -41,7 +41,7 @@ async function fetchLatestRelease() {
   const headers = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'webgal-lsp-website-build',
+    'User-Agent': 'webgal-kit-website-build',
   };
   // 唯一的 token 使用点。刻意不把它放进任何会被打印或写盘的字符串。
   const token = process.env.GITHUB_TOKEN;

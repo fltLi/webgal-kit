@@ -13,10 +13,10 @@
 </script>
 
 <svelte:head>
-  <title>WebGAL LSP — WebGAL 语言服务、编辑器和实用工具集</title>
+  <title>WebGAL Kit — WebGAL 语言服务、编辑器和实用工具集</title>
   <meta
     name="description"
-    content="WebGAL LSP 提供场景脚本的解析、语义高亮、补全、诊断与重构能力, 配套桌面编辑器 WebGAL Ink 与命令行工具 WebGAL Kit。"
+    content="WebGAL Kit 提供场景脚本的解析、语义高亮、补全、诊断与重构能力, 配套桌面编辑器 WebGAL Ink 与命令行工具。"
   />
 </svelte:head>
 

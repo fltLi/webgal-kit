@@ -8,6 +8,7 @@ description = "JSON 基础语言服务"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [features]
 default = []

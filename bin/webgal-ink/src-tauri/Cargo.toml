@@ -8,6 +8,7 @@ description = "WebGAL 脚本编辑器"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [lib]
 name = "webgal_ink_lib"

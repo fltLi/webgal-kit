@@ -2,7 +2,7 @@
 
 # LSP 扩展协议
 
-WebGAL LSP 使用三个反向 JSON-RPC 请求访问宿主提供的工作区文件系统：
+WebGAL 语言服务使用三个反向 JSON-RPC 请求访问宿主提供的工作区文件系统：
 
 ``` text
 workspace/fs/stat

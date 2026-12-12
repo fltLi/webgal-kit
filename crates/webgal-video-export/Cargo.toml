@@ -8,6 +8,7 @@ description = "WebGAL 项目视频导出"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 expression.workspace = true

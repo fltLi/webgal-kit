@@ -87,7 +87,7 @@
 
   /** 「关于」页的外部链接。 */
   const ABOUT_LINKS: { label: string; iconName: IconName; url: string }[] = [
-    { label: '仓库：WebGAL LSP', iconName: 'Globe', url: 'https://github.com/fltLi/webgal-lsp' },
+    { label: '仓库：WebGAL Kit', iconName: 'Globe', url: 'https://github.com/fltLi/webgal-kit' },
     { label: '许可：MPL-2.0', iconName: 'Document', url: 'https://www.mozilla.org/MPL/2.0/' },
   ];
 

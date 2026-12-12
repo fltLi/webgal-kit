@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "WebGAL LSP 宣传页: SvelteKit 静态站, 经 GitHub Pages 发布",
+  "description": "WebGAL Kit 宣传页: SvelteKit 静态站, 经 GitHub Pages 发布",
   "scripts": {
     "dev": "node scripts/fetch-release.mjs && vite dev",
     "build": "vite build",

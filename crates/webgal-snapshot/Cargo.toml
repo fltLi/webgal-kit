@@ -8,6 +8,7 @@ description = "WebGAL 项目快照打包"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 webgal-language-core.workspace = true

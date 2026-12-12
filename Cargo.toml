@@ -8,7 +8,8 @@ readme = "README.md"
 
 authors = ["fltLi"]
 license = "MPL-2.0"
-repository = "https://github.com/fltLi/webgal-lsp"
+repository = "https://github.com/fltLi/webgal-kit"
+homepage = "https://fltli.github.io/webgal-kit"
 
 [workspace.dependencies]
 count.path = "./crates/count"

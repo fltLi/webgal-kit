@@ -10,7 +10,7 @@
 import type { IconName } from '$lib/ui/icons';
 
 /** 仓库地址, 页面上所有 GitHub 链接都由它拼出来。 */
-export const REPOSITORY_URL = 'https://github.com/fltLi/webgal-lsp';
+export const REPOSITORY_URL = 'https://github.com/fltLi/webgal-kit';
 
 /** 发行版列表页。 */
 export const RELEASES_URL = `${REPOSITORY_URL}/releases`;
@@ -146,9 +146,9 @@ export const CRATES: { name: string; duty: string }[] = [
 
 /** 在 Rust 项目中引入语言服务的依赖片段。 */
 export const RUST_DEPENDENCIES = `[dependencies]
-webgal-language-core.git = "https://github.com/fltLi/webgal-lsp"
-webgal-language-service.git = "https://github.com/fltLi/webgal-lsp"
-webgal-language-server.git = "https://github.com/fltLi/webgal-lsp"`;
+webgal-language-core.git = "https://github.com/fltLi/webgal-kit"
+webgal-language-service.git = "https://github.com/fltLi/webgal-kit"
+webgal-language-server.git = "https://github.com/fltLi/webgal-kit"`;
 
 /** 第三方客户端的前置要求。 */
 export const PROTOCOL_NOTE = {

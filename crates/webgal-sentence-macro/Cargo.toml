@@ -8,6 +8,7 @@ description = "WebGAL 语句序列化反序列化派生宏"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [lib]
 proc-macro = true
