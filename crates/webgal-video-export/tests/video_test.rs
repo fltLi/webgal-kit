@@ -3,6 +3,8 @@
 //! `playVideo` 通过 ffmpeg 探测时长,
 //! 并把后续语句排到视频结束之后。
 
+#[path = "common/ffmpeg.rs"]
+mod ffmpeg;
 #[path = "common/files.rs"]
 mod files;
 
@@ -15,6 +17,9 @@ const CLIP: &[u8] = include_bytes!("fixtures/video/clip.mp4");
 
 #[test]
 fn play_video_advances_the_timeline_and_adds_its_audio() {
+    if ffmpeg::without_ffmpeg() {
+        return;
+    }
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
     files::write(root, "game/config.txt", b"Game_name:Video;\n");
@@ -54,6 +59,9 @@ fn play_video_advances_the_timeline_and_adds_its_audio() {
 
 #[test]
 fn disabling_audio_keeps_the_video_picture() {
+    if ffmpeg::without_ffmpeg() {
+        return;
+    }
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
     files::write(root, "game/config.txt", b"Game_name:Video;\n");
@@ -70,6 +78,10 @@ fn disabling_audio_keeps_the_video_picture() {
 
 #[test]
 fn unreadable_video_is_reported_instead_of_silently_skipped() {
+    // 没有 ffmpeg 时探测必然失败, 这条用例就会因为错误的理由通过。
+    if ffmpeg::without_ffmpeg() {
+        return;
+    }
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
     files::write(root, "game/config.txt", b"Game_name:Video;\n");

@@ -3,6 +3,8 @@
 //! GPU 像素断言的共用夹具: 临时工程、场景构造、离屏渲染与像素断言。
 //!
 //! 没有可用适配器时打印 skip 并返回 None; 缺字体时同样跳过 (其余渲染错误视为缺陷)。
+//! 设置 `WEBGAL_RENDER_GPU_TEST` 后这两类跳过变成失败: CI 用 lavapipe 跑这些用例,
+//! 环境坏掉时不能静默通过。
 
 use std::path::{Path, PathBuf};
 
@@ -123,11 +125,17 @@ pub fn add_figure(scene: &mut Scene, transform: Transform, alpha: f32) {
     });
 }
 
-/// 创建渲染器; 没有适配器时打印 skip 并返回 None。
+/// 需要 GPU 的用例是否必须真的跑起来。
+fn gpu_required() -> bool {
+    std::env::var_os("WEBGAL_RENDER_GPU_TEST").is_some()
+}
+
+/// 创建渲染器; 没有适配器时打印 skip 并返回 None, 要求真跑时直接失败。
 pub fn renderer(width: u32, height: u32, aa: FxaaMode) -> Option<SceneRenderer> {
     match SceneRenderer::with_aa(width, height, aa) {
         Ok(renderer) => Some(renderer),
         Err(RenderError::Adapter(message)) | Err(RenderError::Device(message)) => {
+            assert!(!gpu_required(), "没有可用的 GPU 适配器: {message}");
             eprintln!("跳过: 没有可用的 GPU 适配器 ({message})");
             None
         }
@@ -149,6 +157,7 @@ pub fn render(renderer: &mut SceneRenderer, scene: &Scene, t_us: u64) -> Option<
         Err(RenderError::Asset(message))
             if message.contains("字体") || message.contains("font") =>
         {
+            assert!(!gpu_required(), "没有可用字体: {message}");
             eprintln!("跳过: 没有可用字体 ({message})");
             None
         }

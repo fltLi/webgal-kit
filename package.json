@@ -32,13 +32,6 @@
     "rust:fmt:check": "cargo fmt --all -- --check",
     "rust:clippy": "cargo clippy --workspace --exclude webgal-ink --all-targets -- --deny warnings",
     "rust:test": "cargo test --workspace --exclude webgal-ink",
-    "ink:clippy": "cargo clippy -p webgal-ink -- --deny warnings",
-
-    "native:configure": "cmake --preset windows-msvc-debug",
-    "native:build": "cmake --build --preset windows-msvc-debug",
-    "native:test": "ctest --preset windows-msvc-debug",
-    "native:format": "cmake --build --preset windows-msvc-debug --target format",
-    "native:format-check": "cmake --build --preset windows-msvc-debug --target format-check",
-    "native:tidy": "cmake --build --preset windows-msvc-debug --target tidy"
+    "ink:clippy": "cargo clippy -p webgal-ink -- --deny warnings"
   }
 }

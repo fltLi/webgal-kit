@@ -24,9 +24,10 @@
 //!
 //! - 预览每秒最多回调一次, 宽 480 的 PNG (快速压缩), debug/release 同一套逻辑;
 //!   回调在渲染线程上执行, 不得阻塞编码线程。
-//! - 无 GPU/ffmpeg 的用例打印"跳过 …"后返回, 不允许静默通过; 像素回归在
-//!   `tests/render_pixels.rs` / `tests/filter_pixels.rs`, CI 用 lavapipe 跑;
-//!   性能基准的环境变量见 `tests/bench_export.rs` 文件头。
+//! - 无 GPU/ffmpeg 的用例打印"跳过 …"后返回; 设置 `WEBGAL_RENDER_GPU_TEST` 后
+//!   拿不到 GPU 或字体直接失败 (CI 用 lavapipe 这样跑)。像素回归在
+//!   `tests/render_pixels.rs` / `tests/filter_pixels.rs`, 性能基准的环境变量见
+//!   `tests/bench_export.rs` 文件头。
 //!
 //! # 行为对齐
 //!

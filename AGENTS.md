@@ -78,7 +78,7 @@ wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linu
   `bun run --cwd bin/webgal-ink build`，或放占位 `dist/index.html`。
 - 视频导出要求用户自装 `ffmpeg`（PATH 或 `--ffmpeg`）；Live2D 需要用户自备对应平台的
   `Live2DCubismCore` 动态库（Windows `.dll` / macOS `.dylib` / Linux `.so`）。
-- Tauri 的 Linux 系统依赖以 `ci.yml` 的 `ink-backend` job 为准；Python 工具
+- Tauri 的 Linux 系统依赖以 `ci.yml` 的 `Rust` job 为准；Python 工具
   `black` / `pyright` / `types-requests` 配置在根 `pyproject.toml`。
 
 ## 5. 命令
@@ -107,8 +107,8 @@ cargo check -p webgal-ink                          # 只查编辑器后端
 cargo check -p webgal-ink --no-default-features    # 关闭视频导出（stub 路径）
 cargo test -p webgal-kit                           # 含集成测试（真实调用二进制）
 cargo test -p webgal-video-export                  # 含 GPU 渲染 / 编码测试
-cargo test -p webgal-video-export --test render_export -- --nocapture   # 真实 GPU 导出，
-                                                   # WEBGAL_RENDER_GPU_* 见文件头注释
+cargo test -p webgal-video-export --test render_export -- --nocapture   # 真实 GPU 导出；CI 设
+                                                   # WEBGAL_RENDER_GPU_TEST 后无 GPU 直接失败
 cargo run -p webgal-kit -- check <项目>             # --json 供脚本消费
 cargo run -p webgal-kit -- format --check <路径>    # 只检查不写回
 cargo run -p webgal-kit -- snapshot <项目>
@@ -141,8 +141,8 @@ cargo run -p webgal-kit -- video <项目> --dry-run   # 只编译计划
    组件与交互靠实机验收（启动链路见 `bin/webgal-ink/src/lib/boot.ts`）。
 10. **kit 的本地文件访问集中在 `bin/webgal-kit/src/local_fs.rs`**：它实现语言服务器的 `FileSystem`
     供 `load_project` 使用；新增文件访问改这里，不要在命令里另写一套。
-11. **新增顶层模块目录**（新的 `bin/xxx` 或 `packages/xxx`）要同步 `ci.yml` 的改动分类正则与 job，
-    否则该目录的改动不会触发检查。
+11. **新增顶层模块目录**（新的 `bin/xxx` 或 `packages/xxx`）要接进根 `package.json` 的
+    `install` / `check` / `build:web` 编排，否则本地与 CI 都不会检查它。
 
 编辑器内部的约定（单路由、`ssr = false`、全局样式只在布局里 import、`$state` 深层代理、`$effect`
 的依赖追踪、磁盘同步的唯一入口、Monaco URI 序列化、预览协议）都写在对应文件的头注释里，改动前先读。

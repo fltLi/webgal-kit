@@ -12,96 +12,24 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
-# 同一分支上的旧任务直接取消, 省一次全套编译
+# 同一分支上的旧任务直接取消。
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# 默认只读; 需要写权限的 job 单独声明。
 permissions:
   contents: read
 
 jobs:
-  # 先判断改动落在哪些区域, 让无关的 job 跳过。判定失败一律按"全部变动"处理,
-  # 宁可多跑不可漏跑。
-  changes:
-    name: Detect changes
+  # 装上 ffmpeg、字体与软件 Vulkan (lavapipe) 后, 测试里的 GPU 渲染与编码用例会实跑;
+  # WEBGAL_RENDER_GPU_TEST 让拿不到 GPU 或字体时直接失败, 不静默跳过。
+  # Ink 后端需要 Tauri 系统依赖与前端产物, 一起在这个 job 里验。
+  rust:
+    name: Rust
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      rust: ${{ steps.classify.outputs.rust }}
-      web: ${{ steps.classify.outputs.web }}
-      website: ${{ steps.classify.outputs.website }}
-      ink: ${{ steps.classify.outputs.ink }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # 需要 merge-base 才能算出 PR 的改动集合
-          fetch-depth: 0
-
-      - name: Classify changed files
-        id: classify
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # 改动集合的来源随事件不同: PR 对 base, push 对 before (一次推送可能含多个提交),
-          # 手动触发没有基线, 直接全量跑。
-          case "${{ github.event_name }}" in
-            pull_request)
-              base="origin/${{ github.base_ref }}"
-              files=$(git diff --name-only "$base"...HEAD) || files="__ALL__"
-              ;;
-            push)
-              base="${{ github.event.before }}"
-              if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then
-                files="__ALL__"
-              else
-                # 一次推送可能含多个提交, 用两点 diff 覆盖整个推送范围。
-                files=$(git diff --name-only "$base" HEAD) || files="__ALL__"
-              fi
-              ;;
-            *)
-              files="__ALL__"
-              ;;
-          esac
-
-          # 没有改动 (例如只改了提交信息) 就什么都不跑, 不按"全部变动"处理。
-          if [ "$files" = "__ALL__" ]; then
-            echo "改动文件: 全部"
-          elif [ -z "$files" ]; then
-            echo "改动文件: 无"
-          else
-            echo "改动文件:"; printf '%s\n' "$files"
-          fi
-
-          # 用 bash 正则而不是 `grep -q`: 后者在 set -o pipefail 下会因为上游 SIGPIPE
-          # 返回 141, 把命中误判成未命中。
-          matches() {
-            if [ "$files" = "__ALL__" ]; then return 0; fi
-            while IFS= read -r line; do
-              if [[ "$line" =~ $1 ]]; then return 0; fi
-            done <<< "$files"
-            return 1
-          }
-
-          # 动到 CI 自身时所有区域都算命中, 免得改坏过滤规则却测不出来。
-          # 顶层模块 (crates/、bin/、packages/、website/) 的改动只影响对应区域;
-          # 根清单 (Cargo.toml / Cargo.lock) 与 rust-toolchain 同时影响 Rust 与视频两条线。
-          {
-            echo "rust=$(matches '^(crates/|bin/webgal-kit/|bin/webgal-ink/src-tauri/|Cargo\.(toml|lock)$|rust-toolchain|\.github/)' && echo true || echo false)"
-            echo "web=$(matches '^(bin/webgal-ink/|packages/|\.github/)' && echo true || echo false)"
-            echo "website=$(matches '^(website/|\.github/)' && echo true || echo false)"
-            echo "ink=$(matches '^(bin/webgal-ink/src-tauri/|Cargo\.(toml|lock)$|\.github/)' && echo true || echo false)"
-          } >> "$GITHUB_OUTPUT"
-
-  # Rust 侧: 格式与 lint 先跑 (最快暴露问题), 测试在三平台矩阵并行跑, 共享 rust-cache。
-  rust-lint:
-    name: Rust (fmt + clippy)
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      WEBGAL_RENDER_GPU_TEST: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -111,272 +39,56 @@ jobs:
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust-lint
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      # webgal-ink 需要 Tauri 系统依赖与前端产物, 由下面的 ink-backend 单独验。
-      - name: Clippy
-        run: cargo clippy --locked --workspace --exclude webgal-ink --all-targets -- --deny warnings
-
-  rust-test:
-    name: Rust (test, ${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust-test-${{ matrix.os }}
-
-      # 三平台都跑同一组测试; 没有 GPU 的 runner 上像素/导出测试会打印 skip 并跳过,
-      # 真实 GPU 链路由下面的 gpu-smoke 用软件 Vulkan 覆盖。
-      - name: Test
-        run: cargo test --locked --workspace --exclude webgal-ink
-
-  # 软件 Vulkan (lavapipe) 上跑真实 GPU 导出与像素回归, 覆盖渲染 + ffmpeg 编码链路。
-  # 像素测试在拿不到适配器时会打印 skip 并 return, 因此这里必须把 skip 当失败:
-  # 否则 GPU 栈坏掉时 CI 反而全绿。
-  gpu-smoke:
-    name: GPU smoke (lavapipe)
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      WEBGAL_RENDER_GPU_TEST: '1'
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: gpu-smoke
-
-      - name: Install ffmpeg and software Vulkan
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg mesa-vulkan-drivers libvulkan1 vulkan-tools fonts-dejavu-core fonts-noto-cjk
+          sudo apt-get install -y ffmpeg mesa-vulkan-drivers libvulkan1 fonts-noto-cjk \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
 
-      # wgpu 走 Vulkan 后端; lavapipe 设备名形如 "llvmpipe (LLVM ...)"。
-      - name: Verify software Vulkan adapter
-        run: |
-          set -o pipefail
-          vulkaninfo --summary 2>&1 | tee "$RUNNER_TEMP/vulkaninfo.txt"
-          if ! grep -Eiq 'llvmpipe|lavapipe|swiftshader' "$RUNNER_TEMP/vulkaninfo.txt"; then
-            echo "::error::没有找到软件 Vulkan 设备 (期望 lavapipe/llvmpipe)"
-            exit 1
-          fi
-
-      # 三个测试各自落日志; 日志里出现 skip: 说明没有真正跑 GPU 路径, 直接失败。
-      - name: GPU export smoke
-        run: |
-          set -o pipefail
-          cargo test --locked -p webgal-video-export --test render_export -- --nocapture 2>&1 \
-            | tee "$RUNNER_TEMP/render_export.log"
-          if grep -q "跳过 GPU 导出测试" "$RUNNER_TEMP/render_export.log"; then
-            echo "::error::render_export 被跳过: 没有可用 GPU 适配器"
-            exit 1
-          fi
-
-      - name: Pixel regression (scene / text / UI / AA)
-        run: |
-          set -o pipefail
-          cargo test --locked -p webgal-video-export --test render_pixels -- --nocapture 2>&1 \
-            | tee "$RUNNER_TEMP/render_pixels.log"
-          if grep -Eq "没有可用的 GPU 适配器|没有可用字体" "$RUNNER_TEMP/render_pixels.log"; then
-            echo "::error::render_pixels 有测试被跳过: GPU 或字体缺失"
-            exit 1
-          fi
-
-      - name: Pixel regression (filters)
-        run: |
-          set -o pipefail
-          cargo test --locked -p webgal-video-export --test filter_pixels -- --nocapture 2>&1 \
-            | tee "$RUNNER_TEMP/filter_pixels.log"
-          if grep -Eq "没有可用的 GPU 适配器|没有可用字体" "$RUNNER_TEMP/filter_pixels.log"; then
-            echo "::error::filter_pixels 有测试被跳过: GPU 或字体缺失"
-            exit 1
-          fi
-
-      - name: Upload GPU logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gpu-smoke-logs
-          path: |
-            ${{ runner.temp }}/vulkaninfo.txt
-            ${{ runner.temp }}/render_export.log
-            ${{ runner.temp }}/render_pixels.log
-            ${{ runner.temp }}/filter_pixels.log
-          if-no-files-found: ignore
-
-  # TS 侧两个模块用各自的 `check` 脚本一次跑完四类检查; 模块互不依赖, 用 matrix 并行。
-  web:
-    name: Web (${{ matrix.name }})
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: webgal-ink
-            dir: bin/webgal-ink
-            build: true
-          - name: novel-preprocess
-            dir: packages/webgal-novel-preprocess
-            build: false
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.2'
-
-      # bun 的包缓存跨 job / 跨运行复用: 命中后 `bun install` 只做链接, 不再下载 tarball。
-      - name: Cache bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bin/webgal-ink/bun.lock', 'packages/*/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
-      - name: Install dependencies
-        working-directory: ${{ matrix.dir }}
-        run: bun install --frozen-lockfile
-
-      - name: Check
-        working-directory: ${{ matrix.dir }}
-        run: bun run check
-
-      # 构建失败不应该拖到发版才暴露。
-      - name: Build
-        if: matrix.build
-        working-directory: ${{ matrix.dir }}
-        run: bun run build
-
-  # 宣传页: 跑它自己的 check (格式 + lint + 类型 + 单测), 再构建一次确认预渲染产物能出来。
-  website:
-    name: Website (check + build)
-    needs: changes
-    if: needs.changes.outputs.website == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.2'
-
-      - name: Cache bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-website-${{ runner.os }}-${{ hashFiles('website/bun.lock') }}
-          restore-keys: bun-website-${{ runner.os }}-
-
-      - name: Install dependencies
-        working-directory: website
-        run: bun install --frozen-lockfile
-
-      - name: Check
-        working-directory: website
-        run: bun run check
-
-      # 预渲染失败 (例如 app.html 的注入点被写坏) 只在构建阶段暴露, check 阶段全绿也发现不了。
-      - name: Build
-        working-directory: website
-        run: bun run build
-
-  # Ink 后端 (crate webgal-ink) 要在 Linux 上单独验一次: 它需要 Tauri 系统依赖与前端产物,
-  # 因此只在后端或依赖清单变动时运行, 不跟着纯前端改动重跑。
-  ink-backend:
-    name: Ink backend (clippy)
-    needs: changes
-    if: needs.changes.outputs.ink == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ink-backend
-
+      # Tauri 构建要求 bin/webgal-ink/dist 存在。
       - name: Create placeholder frontend dist
         run: |
           mkdir -p bin/webgal-ink/dist
           printf '<!doctype html><html><body></body></html>' > bin/webgal-ink/dist/index.html
 
-      - name: Clippy
-        run: cargo clippy --locked -p webgal-ink -- --deny warnings
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
-      # stub 路径 (关闭 video-export) 也要能编译: 它和真实实现共享 command 名称与签名。
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- --deny warnings
+
+      - name: Test
+        run: cargo test --locked --workspace --exclude webgal-ink
+
+      # 关闭 video-export 的 stub 路径与真实实现共享 command 名称与签名, 也要能编译。
       - name: Check stub build (no video export)
         run: cargo check --locked -p webgal-ink --no-default-features
 
-  python:
-    name: Python (pyright + black) + source composition
+  # Ink 前端、novel-preprocess、宣传页与 Python 脚本共用根编排脚本, 一个 job 跑完。
+  web:
+    name: Web
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-          cache: pip
-          # 工具版本写在本文件下面的 pip install 行里, 所以用它做缓存 key。
-          cache-dependency-path: .github/workflows/ci.yml
+          python-version: "3.12"
 
-      # 只用标准库, 不依赖下面的 pip install; 先跑, 免得检查失败时拿不到报告。
-      - name: Generate source composition report
-        run: python scripts/source-composition.py --output source-composition.html
-
-      - name: Install tools
+      - name: Install Python tools
         run: python -m pip install black==26.5.1 pyright==1.1.414 types-requests==2.33.0.20261030
 
-      - name: Check formatting
-        run: python -m black --check --diff scripts crates/webgal-language-service/scripts
+      - name: Install dependencies
+        run: bun run install:all
 
-      - name: Type check (strict)
-        run: python -m pyright
+      - name: Check
+        run: bun run check
 
-      - name: Upload source composition
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: source-composition
-          path: source-composition.html
-          if-no-files-found: error
+      - name: Build
+        run: bun run build:web

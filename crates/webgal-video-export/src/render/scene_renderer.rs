@@ -2800,13 +2800,57 @@ mod tests {
             selected: 0,
         });
         let pixels = renderer.render_frame(&scene, 0).expect("渲染圆角选项");
-        let index = |x: usize, y: usize| (y * 640 + x) * 4;
-        // 选项文字居中, 取胶囊内部靠左的空白点验红色底, 避免采到文字本身。
-        let center = index(200, 160);
-        let corner = index(161, 148);
-        assert!(pixels[center + 2] > 180, "选项内部应为红色");
-        let corner_red = pixels[corner + 2];
-        assert!(corner_red < 100, "圆角外侧不应是红色, 实际 {corner_red}");
+        let width = 640usize;
+        // BGRA: 底色 #ff0000 与文字 (深红) 只能靠绿/蓝通道区分。
+        let pixel = |x: usize, y: usize| {
+            let index = (y * width + x) * 4;
+            [
+                pixels[index],
+                pixels[index + 1],
+                pixels[index + 2],
+                pixels[index + 3],
+            ]
+        };
+        let is_fill = |x: usize, y: usize| {
+            let value = pixel(x, y);
+            value[2] > 180 && value[0] < 80 && value[1] < 80
+        };
+        // 胶囊的纵向位置由系统字体的行高决定, 写死坐标会在换字体时误判;
+        // 这里从渲染结果反推胶囊外框再采样圆角。
+        let (mut left, mut top, mut right, mut bottom) = (width, 360, 0, 0);
+        for y in 0..360 {
+            for x in 0..width {
+                if is_fill(x, y) {
+                    left = left.min(x);
+                    right = right.max(x);
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+            }
+        }
+        assert!(left < right && top < bottom, "没有找到红色胶囊");
+        assert!(is_fill((left + right) / 2, top), "胶囊顶边应填满颜色");
+        // 顶边平直段几乎整条填满, 两端被圆角 (模板 40px 设计像素) 收进去。
+        let top_row: Vec<usize> = (0..width).filter(|&x| is_fill(x, top)).collect();
+        assert!(
+            top_row.len() > 100,
+            "胶囊顶边应连续填满, 实际 {} 个像素",
+            top_row.len()
+        );
+        let left_inset = top_row[0] - left;
+        let right_inset = right - top_row[top_row.len() - 1];
+        assert!(
+            (4..=14).contains(&left_inset) && (4..=14).contains(&right_inset),
+            "顶边两端应被圆角内收 4-14px, 实际 左 {left_inset} / 右 {right_inset}"
+        );
+        for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+            let value = pixel(x, y);
+            assert!(
+                value[2] < 100,
+                "圆角外侧 ({x}, {y}) 不应是红色, 实际 {}",
+                value[2]
+            );
+        }
     }
 
     #[test]
