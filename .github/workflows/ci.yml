@@ -58,8 +58,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- --deny warnings
 
+      # 并行跑多个 GPU 用例会把 lavapipe (llvmpipe) 压到 SIGSEGV; 串行跑也让崩溃时
+      # 能直接从日志看出是哪个用例。
       - name: Test
-        run: cargo test --locked --workspace --exclude webgal-ink
+        run: cargo test --locked --workspace --exclude webgal-ink -- --test-threads=1
 
       # 关闭 video-export 的 stub 路径与真实实现共享 command 名称与签名, 也要能编译。
       - name: Check stub build (no video export)
