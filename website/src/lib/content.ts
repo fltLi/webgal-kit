@@ -117,7 +117,7 @@ export const TOOLS: {
     icon: 'Filmstrip',
     title: '视频导出',
     description: '将 WebGAL 项目渲染为 MP4 视频。',
-    note: '真实渲染需要 Windows x64 和支持 Vulkan 的 GPU。',
+    note: '视频导出使用 wgpu, 需要用户自装 ffmpeg。',
   },
   {
     icon: 'Mic',
@@ -167,7 +167,7 @@ export const KIT_COMMANDS: { command: string; usage: string; options: string[] }
 
 /** 下载区块的补充说明。 */
 export const DOWNLOAD_NOTE =
-  'Ink 可在 Linux、Windows 与 macOS 上构建; 视频真实渲染需要 Windows x64 和支持 Vulkan 的 GPU, Live2D 动作与表情需要自备 Live2DCubismCore.dll。';
+  'Ink 可在 Linux、Windows 与 macOS 上构建; 视频导出使用 wgpu 并需要用户自装 ffmpeg, Live2D 动作与表情需要自备对应平台的 Live2DCubismCore 动态库。';
 
 /** 页脚链接。 */
 export const FOOTER_ITEMS: { label: string; href: string }[] = [
@@ -175,5 +175,4 @@ export const FOOTER_ITEMS: { label: string; href: string }[] = [
   { label: '文档', href: `${REPOSITORY_URL}#readme` },
   { label: 'Issue', href: `${REPOSITORY_URL}/issues` },
   { label: '许可证', href: blobUrl('LICENSE') },
-  { label: '第三方声明', href: blobUrl('docs/THIRD_PARTY_NOTICES.md') },
 ];

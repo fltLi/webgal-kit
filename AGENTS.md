@@ -16,7 +16,15 @@
 - **源文件开头**：AI 标识（§7）→ 一行用途 → 职责、关键约束、与相邻文件的关系。公共项写 `///`，
   说明取值含义或约束，不复述函数名。
 - **中文注释标点**：半角 `,` `:` `;` `(` `)`，句末用全角 `。`。
+- **Rust 导入**：`use` 按 std → 外部 crate → `crate` → `super` → `pub use` 分组，组间空行；
+  `mod` 放最后；同一 crate 只写一条 `use`，多路径用嵌套花括号。
+- **Cargo.toml**：`[package]` 字段顺序照 `crates/webgal-language-core/Cargo.toml`；依赖按根
+  `Cargo.toml` 分组与顺序、组间空行，优先 `.workspace = true`；根清单只由维护者维护；不加标识。
+- **模块文件**：不用 `mod.rs`；模块声明 `foo` 对应同名 `foo.rs`，子模块放同名 `foo/` 目录。
 - **重构就地对齐**：重复样板抽成具名函数；不为「更整齐」搬文件、改公开 API、重排无关代码。
+- **本文件只记跨模块约束**：某个模块自己的注意事项、口径、命令细节写在它自己的入口文档注释里
+  （crate 看 `lib.rs` 头注释, 子模块看对应文件头），不要堆进 AGENTS.md —— 否则每个任务都要读一堆
+  无关内容。只有多个模块都必须遵守的规则才写到这里。
 
 ## 2. 提交规范
 
@@ -30,7 +38,7 @@
 
 ## 3. 架构
 
-**语言服务（Rust）+ 编辑器（Tauri 2 + SvelteKit）+ 离线视频导出（Rust 计划 + C++ Vulkan 渲染）**。
+**语言服务（Rust）+ 编辑器（Tauri 2 + SvelteKit）+ 离线视频导出（Rust + wgpu）**。
 
 | 路径 | 作用 |
 | --- | --- |
@@ -41,23 +49,20 @@
 | `crates/webgal-language-service` | 补全 / 悬浮 / 高亮 / 重命名等能力 |
 | `crates/webgal-language-server` | stdio 与 WebSocket 服务器、项目初始化 |
 | `crates/webgal-snapshot` | 快照打包库（引用裁剪、压缩与进度回调） |
-| `crates/webgal-video-export` | 视频导出：读工程 → 编译时间线 → 计划 → 渲染 / 探测时长 |
-| `crates/webgal-video-render-sys` | C ABI 绑定；`build.rs` 构建并静态链接 C++ 渲染器（仅 Windows） |
-| `native/webgal-video-render` | C++ Vulkan 离屏渲染器（静态库），shader 与素材构建期内嵌 |
+| `crates/webgal-video-export` | 视频导出：读工程 → 编译时间线 → 计划 → wgpu 渲染 + ffmpeg 编码 / 探测时长 |
 | `bin/webgal-ink/` | Ink 编辑器前端（SvelteKit，`adapter-static` 输出 `dist/`） |
 | `bin/webgal-ink/src-tauri/` | Ink 后端（crate `webgal-ink`），Tauri command 与本地服务 |
 | `bin/webgal-kit` | 命令行工具（crate `webgal-kit`）：`lsp` / `check` / `format` / `snapshot` / `video` |
 | `packages/webgal-novel-preprocess` | 小说文本预处理（纯逻辑库） |
 | `website/` | 宣传页（SvelteKit 静态站，预渲染），经 `.github/workflows/deploy.yml` 发布到 GitHub Pages |
 | `scripts/` | 仓库级 Python 脚本（源码构成普查等） |
-| `CMakeLists.txt` / `CMakePresets.json` / `vcpkg.json` | 原生代码唯一 workspace 入口，只服务 `native/` |
 
 编辑器前端按职责分目录：`routes/` 装配、`state/` 全局状态、`ui/` 自绘组件、`commands/` 后端调用封装、
 `lib/` 无 UI 基础设施、`lsp/` 语言服务客户端、`editor/` 编辑行为，其余按领域命名。
 
 视频导出：`webgal-ink` 的 `video-export` 特性或 `kit video` → `webgal-video-export` →
-`webgal-video-render-sys` → C ABI → C++ 渲染器。非 Windows 走 `service/video_export_stub.rs`
-的同签名占位，`kit video` 只有 `--dry-run` 可用。
+wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linux 共用同一实现；
+关闭 `video-export` 特性时走 `service/video_export_stub.rs` 的同签名占位。
 
 发布产物只有 `ink-*`（桌面安装包）与 `kit-*`（命令行二进制），由 `.github/workflows/release.yml`
 按 `linux-x86_64` / `windows-x86_64` / `macos-x86_64` / `macos-aarch64` 生成。
@@ -71,12 +76,9 @@
   bun 只当包管理器与脚本运行器，别用 `bun --bun run`。
 - Tauri 构建要求 `bin/webgal-ink/dist` 存在（不在版本控制里）：先
   `bun run --cwd bin/webgal-ink build`，或放占位 `dist/index.html`。
-- Windows 上编 `webgal-ink` 需要 CMake ≥ 3.28、Ninja、Vulkan SDK 和带 `.git` 的 vcpkg 克隆
-  （`builtin-baseline` 靠 git 解析），`cmake` 须在 MSVC 环境执行（先 `vcvars64.bat`）；
-  缺这些时用 `--no-default-features` 关掉视频导出。
-- CI 的 Vulkan 与 vcpkg 由 `.github/actions/setup-*` 准备：前者缺失时安装并导出 `VULKAN_SDK`；
-  后者必须选带 `.git` 的克隆，并让后续步骤共用同一个 `VCPKG_ROOT`。
-- Tauri 的 Linux 系统依赖以 `ci.yml` 的 `ink-backend` job 为准；Python 工具
+- 视频导出要求用户自装 `ffmpeg`（PATH 或 `--ffmpeg`）；Live2D 需要用户自备对应平台的
+  `Live2DCubismCore` 动态库（Windows `.dll` / macOS `.dylib` / Linux `.so`）。
+- Tauri 的 Linux 系统依赖以 `ci.yml` 的 `Rust` job 为准；Python 工具
   `black` / `pyright` / `types-requests` 配置在根 `pyproject.toml`。
 
 ## 5. 命令
@@ -100,18 +102,17 @@ bun run build:web
 ```bash
 bun run rust:fmt:check / rust:clippy / rust:test   # workspace 除 webgal-ink
 bun run ink:clippy                                 # 需要 dist 与系统依赖
-bun run native:configure / native:build / native:test / native:format-check / native:tidy
 
 cargo check -p webgal-ink                          # 只查编辑器后端
-cargo check -p webgal-ink --no-default-features    # 不编 C++（stub 路径）
+cargo check -p webgal-ink --no-default-features    # 关闭视频导出（stub 路径）
 cargo test -p webgal-kit                           # 含集成测试（真实调用二进制）
-cargo test -p webgal-video-export                  # Windows 上会一并编译渲染器
-cargo test -p webgal-video-export --test render_export -- --nocapture   # 真实 GPU 导出，
-                                                   # WEBGAL_RENDER_GPU_* 见文件头注释
+cargo test -p webgal-video-export                  # 含 GPU 渲染 / 编码测试
+cargo test -p webgal-video-export --test render_export -- --nocapture   # 真实 GPU 导出；CI 设
+                                                   # WEBGAL_RENDER_GPU_TEST 后无 GPU 直接失败
 cargo run -p webgal-kit -- check <项目>             # --json 供脚本消费
 cargo run -p webgal-kit -- format --check <路径>    # 只检查不写回
 cargo run -p webgal-kit -- snapshot <项目>
-cargo run -p webgal-kit -- video <项目> --dry-run   # 全平台；真实渲染仅 Windows
+cargo run -p webgal-kit -- video <项目> --dry-run   # 只编译计划
 ```
 
 **不要用 `cargo build/test --workspace` 验证编辑器**：`webgal-ink` 缺 `dist` 或系统依赖会拖垮整个
@@ -124,30 +125,24 @@ cargo run -p webgal-kit -- video <项目> --dry-run   # 全平台；真实渲染
 2. **新增语言能力三处落点**：`webgal-language-service/src/service/*.rs` 实现 →
    `webgal-language-server/src/server.rs` 能力位与开关 → 消费方（`bin/webgal-ink/src/lsp/`），
    并同步 README 的能力清单。
-3. **C ABI 版本**：改 `native/webgal-video-render/include/webgal-video-render.h` 的字段、参数或枚举，
-   `WEBGAL_ABI_VERSION` 与 `webgal-video-render-sys` 的 `EXPECTED_ABI_VERSION` 必须同时 +1。
-4. **Vulkan 延迟加载**：`/DELAYLOAD` 只能写在最终链接（CMake 的 INTERFACE 选项 + 三个 `build.rs`：
-   render-sys / export / src-tauri），`#pragma comment(linker, …)` 不生效。
-5. **Tauri 前端包与 crate 同主次版本**：`tauri build` 会校验。`bin/webgal-ink/package.json` 里
+3. **Tauri 前端包与 crate 同主次版本**：`tauri build` 会校验。`bin/webgal-ink/package.json` 里
    `@tauri-apps/*` 写精确版本，升级时两边一起动。
-6. **`tower` / `tower-http` / `tower-lsp` / `lsp-types` 在根 `Cargo.toml` 精确锁定**：编辑器后端与
+4. **`tower` / `tower-http` / `tower-lsp` / `lsp-types` 在根 `Cargo.toml` 精确锁定**：编辑器后端与
    语言服务器共享 `lsp-types`，升级必须同时对齐并跑通编辑器编译。
-7. **新增 Tauri command 三处同改**：`src-tauri/src/service/*.rs` 的 `#[tauri::command]` →
+5. **新增 Tauri command 三处同改**：`src-tauri/src/service/*.rs` 的 `#[tauri::command]` →
    `lib.rs` 的 `generate_handler![...]` → 前端 `src/commands/*.ts` 封装（组件不直接 `invoke`）。
    新的系统能力要确认 `capabilities/default.json` 已放行。
-8. **样式作用域**：组件不带 `<style>` 块，类名统一写在 `bin/webgal-ink/src/styles.css`；
+6. **样式作用域**：组件不带 `<style>` 块，类名统一写在 `bin/webgal-ink/src/styles.css`；
    `scripts/` 的两个类名护栏已接进 `lint`，其中 `check-dynamic-classes.mjs` 覆盖运行期拼接的类名。
-9. **新增或移动 Python 脚本**要落进 `pyproject.toml` 的 `[tool.pyright] include`。
-10. **增删语言、扩展名或模块目录**时同步 `scripts/source-composition.py` 的清单（语言表、扩展名表、
-    配色、模块分组）。漏改不会有检查变红，只会让源码画像悄悄失真。
-11. **测试写成纯逻辑**：不依赖 Tauri / Monaco / window，Svelte 侧只测 `.svelte.ts` 与纯函数模块；
-    组件与交互靠实机验收（启动链路见 `bin/webgal-ink/src/lib/boot.ts`）。
-12. **第三方代码与素材**登记进 `docs/THIRD_PARTY_NOTICES.md`：出处、许可、是否随产物分发、位置。
-    引入前先确认许可允许再分发；只在开发机上用的工具不必登记。
-13. **kit 的本地文件访问集中在 `bin/webgal-kit/src/local_fs.rs`**：它实现语言服务器的 `FileSystem`
+7. **新增或移动 Python 脚本**要落进 `pyproject.toml` 的 `[tool.pyright] include`。
+8. **增删语言、扩展名或模块目录**时同步 `scripts/source-composition.py` 的清单（语言表、扩展名表、
+   配色、模块分组）。漏改不会有检查变红，只会让源码画像悄悄失真。
+9. **测试写成纯逻辑**：不依赖 Tauri / Monaco / window，Svelte 侧只测 `.svelte.ts` 与纯函数模块；
+   组件与交互靠实机验收（启动链路见 `bin/webgal-ink/src/lib/boot.ts`）。
+10. **kit 的本地文件访问集中在 `bin/webgal-kit/src/local_fs.rs`**：它实现语言服务器的 `FileSystem`
     供 `load_project` 使用；新增文件访问改这里，不要在命令里另写一套。
-14. **新增顶层模块目录**（新的 `bin/xxx` 或 `packages/xxx`）要同步 `ci.yml` 的改动分类正则与 job，
-    否则该目录的改动不会触发检查。
+11. **新增顶层模块目录**（新的 `bin/xxx` 或 `packages/xxx`）要接进根 `package.json` 的
+    `install` / `check` / `build:web` 编排，否则本地与 CI 都不会检查它。
 
 编辑器内部的约定（单路由、`ssr = false`、全局样式只在布局里 import、`$state` 深层代理、`$effect`
 的依赖追踪、磁盘同步的唯一入口、Monaco URI 序列化、预览协议）都写在对应文件的头注释里，改动前先读。
@@ -164,6 +159,6 @@ cargo run -p webgal-kit -- video <项目> --dry-run   # 全平台；真实渲染
 | `.svelte` / `.html` / `.md` | `<!-- This file is generated by AI. -->` |
 | `.rs` / `.cpp` / `.hpp` / `.h` | `// This file is generated by AI.` |
 
-部分生成写 `partially generated by AI.`；纯润色不需要。`crates/` 下的语言核心与服务多数没有标识，
+`Cargo.toml` 例外，不加标识（字段与依赖编排见 §1）。部分生成写 `partially generated by AI.`；纯润色不需要。`crates/` 下的语言核心与服务多数没有标识，
 编辑器与视频导出几乎都有——**不要把标识加错地方，也不要删掉已有的标识**；在无标识的 crate 里
 新建文件照样要加。

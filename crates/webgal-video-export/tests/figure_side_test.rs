@@ -5,7 +5,8 @@
 //! `Legacy` 只比较图片/模型地址, 未写 `-left/-right` 时沿用旧基准;
 //! `Modern` 位置(含默认 center)也参与判定, 省略位置等于换到 center。
 
-use std::path::PathBuf;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::{
     config::{ExportConfig, FigureSideMode},
@@ -14,8 +15,7 @@ use webgal_video_export::{
 };
 
 fn plan(mode: FigureSideMode) -> webgal_video_export::plan::Plan {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/side");
-    let project = Project::open(path).expect("open side fixture");
+    let project = Project::open(fixtures::dir("side")).expect("open side fixture");
     let config = ExportConfig {
         figure_side: mode,
         ..ExportConfig::default()

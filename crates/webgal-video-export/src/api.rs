@@ -3,7 +3,7 @@
 //! 供 Ink / 测试直接调用的库入口; 本 crate 不提供命令行可执行文件。
 //!
 //! 本 crate 只负责把 WebGAL 项目编译成 [`plan::Plan`]; 真正的渲染由
-//! `webgal-video-render-sys` 静态链接进来的 C++ 库完成, 两者之间不经过 JSON 文件。
+//! `webgal-video-export` 的 wgpu 渲染器完成, 两者之间不经过 JSON 文件。
 
 use std::path::{Path, PathBuf};
 

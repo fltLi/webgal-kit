@@ -2,16 +2,13 @@
 
 //! 导出分辨率预设: 只选高度, 宽度与画幅跟随 `game/config.txt` 的舞台尺寸。
 
-use std::path::PathBuf;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::api::{ExportOptions, build_plan, output_width};
 
-fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal")
-}
-
 fn plan_for_height(height: u32) -> webgal_video_export::plan::Plan {
-    let mut options = ExportOptions::new(fixture());
+    let mut options = ExportOptions::new(fixtures::dir("minimal"));
     options.config.video.auto_width = true;
     options.config.video.height = height;
     build_plan(&options).expect("build plan")

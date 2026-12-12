@@ -209,7 +209,7 @@ function normalizeVideoExport(raw: unknown): VideoExportPreferences {
         ? value.fps
         : defaults.fps,
     bitrate: text(value.bitrate, defaults.bitrate, ['4000', '8000', '16000']),
-    encoder: text(value.encoder, defaults.encoder, ['auto', 'mf', 'ffmpeg']),
+    encoder: text(value.encoder, defaults.encoder, ['auto', 'ffmpeg']),
     content,
     bgmVolume:
       typeof value.bgmVolume === 'string' && /^\d+$/.test(value.bgmVolume) && Number(value.bgmVolume) <= 100

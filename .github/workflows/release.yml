@@ -15,6 +15,7 @@ on:
 permissions:
   contents: write
 
+# 发版不允许中途取消: 取消可能留下只上传了一半的产物。
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -50,6 +51,9 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "版本号: $VERSION"
 
+  # 每个平台各出一个 Ink 安装包与一个 kit 二进制。
+  # 视频渲染器编译进二进制, 不需要 Vulkan SDK/CMake/ffmpeg 参与构建;
+  # ffmpeg 与 Live2D Core 由用户运行期自备, 不随包分发。
   build:
     name: build (${{ matrix.os-label }})
     needs: prepare
@@ -81,6 +85,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Windows 上 cargo/tauri 需要 MSVC 的 link.exe 与 Windows SDK; runner 已装 VS,
+      # 这里只负责把编译环境导入当前 shell。
       - name: Setup MSVC
         if: matrix.os == 'windows-latest'
         uses: ilammy/msvc-dev-cmd@v1
@@ -93,53 +99,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: release-${{ matrix.target }}
 
       - name: Install Linux system dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      # Windows 上 Ink 与 kit 都会静态链接 C++ 渲染器, 需要 Vulkan SDK 与 vcpkg。
-      - uses: ./.github/actions/setup-vulkan
-        if: matrix.os == 'windows-latest'
-
-      # 缓存 key 同时包含 vcpkg.json 的 builtin-baseline 与 manifest 哈希;
-      # action 负责在镜像的 vcpkg 里解析 (必要时拉取) 这个 baseline。
-      - uses: ./.github/actions/setup-vcpkg
-        if: matrix.os == 'windows-latest'
-        id: vcpkg
-
-      - name: Cache vcpkg packages
-        if: matrix.os == 'windows-latest'
-        uses: actions/cache@v4
-        with:
-          path: build/vcpkg_installed
-          key: vcpkg-release-${{ runner.os }}-${{ steps.vcpkg.outputs.baseline }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: |
-            vcpkg-release-${{ runner.os }}-${{ steps.vcpkg.outputs.baseline }}-
-
-      - name: Verify native toolchain
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          if (-not $env:VULKAN_SDK -or -not (Test-Path "$env:VULKAN_SDK\Lib\vulkan-1.lib")) {
-            throw "setup-vulkan 没有导出可用的 VULKAN_SDK: 链接渲染器需要 vulkan-1.lib"
-          }
-          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-            throw "缺少 CMake (需要 >= 3.28): 渲染器的 build.rs 要调用它"
-          }
-          # setup-vcpkg 已过滤掉 VS 自带的非 git 副本; 这里只认它导出的 VCPKG_ROOT,
-          # 免得 PATH 里另一份 vcpkg 把验证带偏。
-          if (-not $env:VCPKG_ROOT -or
-              -not (Test-Path (Join-Path $env:VCPKG_ROOT 'scripts/buildsystems/vcpkg.cmake'))) {
-            throw "setup-vcpkg 没有导出可用的 VCPKG_ROOT: 渲染器依赖 catch2/stb/drlibs/nlohmann-json"
-          }
-          $top = git -C $env:VCPKG_ROOT rev-parse --show-toplevel 2>$null
-          if ($LASTEXITCODE -ne 0 -or (Resolve-Path $top).Path -ne (Resolve-Path $env:VCPKG_ROOT).Path) {
-            throw "VCPKG_ROOT ($env:VCPKG_ROOT) 不是 vcpkg 的 git 仓库根目录, 无法解析 builtin-baseline"
-          }
 
       - uses: actions/setup-node@v4
         with:
@@ -149,16 +115,23 @@ jobs:
         with:
           bun-version: '1.4.2'
 
+      - name: Cache bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-release-${{ runner.os }}-${{ hashFiles('bin/webgal-ink/bun.lock') }}
+          restore-keys: bun-release-${{ runner.os }}-
+
       - name: Install Ink dependencies
         working-directory: bin/webgal-ink
         run: bun install --frozen-lockfile
 
+      # 用 --config 传版本号文件而不是命令行内联 JSON: 免得和 shell 引号打架。
       - name: Build Ink
         shell: pwsh
         working-directory: bin/webgal-ink
         run: |
           $ErrorActionPreference = 'Stop'
-          # 用文件而不是命令行内联 JSON: 免得在 shell 里跟引号打架
           $conf = Join-Path $env:RUNNER_TEMP 'tauri.release.conf.json'
           @{ version = '${{ env.VERSION }}' } | ConvertTo-Json -Compress | Set-Content -LiteralPath $conf -Encoding UTF8
           Get-Content -LiteralPath $conf
@@ -168,7 +141,7 @@ jobs:
             --config $conf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # 与 Ink 共用同一份 target 目录; Windows 上这里只复用已编译好的 C++ 渲染器。
+      # 与 Ink 共用同一份 target 目录, 复用已编译的依赖与渲染器。
       - name: Build kit
         run: cargo build -p webgal-kit --locked --target ${{ matrix.target }} --release
 
@@ -225,7 +198,7 @@ jobs:
           fi
           echo "打包: $ARCHIVE"
 
-      # 手动触发时也要能拿到产物, 所以先统一上传 artifact
+      # 手动触发时也要能拿到产物, 所以先统一上传 artifact。
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -235,7 +208,7 @@ jobs:
             ./*.tar.gz
           if-no-files-found: error
 
-  # 发版时把所有平台的产物一次性挂到 Release 上; 手动触发只留 artifact
+  # 发版时把所有平台的产物一次性挂到 Release 上; 手动触发只留 artifact。
   publish:
     name: Publish release assets
     needs: [build]

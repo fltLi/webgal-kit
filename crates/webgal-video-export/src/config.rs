@@ -3,7 +3,7 @@
 //! 导出配置。
 //!
 //! 这里只保留编译计划真正消费的字段。编码器、输出路径、日志等运行期参数属于
-//! `webgal-video-render-sys::RenderOptions`, 不进入计划。
+//! `render::RenderOptions`, 不进入计划。
 
 use serde::{Deserialize, Serialize};
 

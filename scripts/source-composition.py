@@ -56,9 +56,6 @@ EXCLUDE_FILES = {
 # 只分析这些语言; 其它扩展名一律忽略.
 LANGUAGE_ORDER = (
     "Rust",
-    "C++",
-    "CMake",
-    "GLSL",
     "TypeScript",
     "Svelte",
     "CSS",
@@ -70,12 +67,6 @@ LANGUAGE_ORDER = (
 
 EXT_TO_LANGUAGE: Dict[str, str] = {
     ".rs": "Rust",
-    ".cpp": "C++",
-    ".hpp": "C++",
-    ".h": "C++",
-    ".cmake": "CMake",
-    ".vert": "GLSL",
-    ".frag": "GLSL",
     ".ts": "TypeScript",
     ".tsx": "TypeScript",
     ".mts": "TypeScript",
@@ -89,11 +80,6 @@ EXT_TO_LANGUAGE: Dict[str, str] = {
     ".cjs": "JavaScript",
     ".jsx": "JavaScript",
     ".html": "HTML",
-}
-
-# 按文件名 (而非扩展名) 识别的语言; CMakeLists.txt 的后缀是 .txt, 扩展名查表查不到.
-NAMED_FILES_TO_LANGUAGE: Dict[str, str] = {
-    "cmakelists.txt": "CMake",
 }
 
 COUNTED_EXTS = set(EXT_TO_LANGUAGE)
@@ -130,7 +116,6 @@ MODULE_GROUPS: List[Tuple[str, str]] = [
     ("bin/webgal-ink", "bin/webgal-ink"),
     ("bin/webgal-kit", "bin/webgal-kit"),
     ("packages/webgal-novel-preprocess", "packages/webgal-novel-preprocess"),
-    ("native/webgal-video-render", "native/webgal-video-render"),
     ("website", "website"),
 ]
 
@@ -143,9 +128,6 @@ COLOR_AI = "#3d5a98"
 # GitHub Linguist 语言配色 (github/linguist languages.yml).
 LANGUAGE_COLORS = {
     "Rust": "#dea584",
-    "C++": "#f34b7d",
-    "CMake": "#da3434",
-    "GLSL": "#5686a5",
     "TypeScript": "#3178c6",
     "Svelte": "#ff3e00",
     "CSS": "#663399",
@@ -342,11 +324,7 @@ def module_of(rel_path: str) -> str:
 
 
 def language_of(path: Path) -> Optional[str]:
-    named = NAMED_FILES_TO_LANGUAGE.get(path.name.lower())
-    if named is not None:
-        return named
-    ext = path.suffix.lower()
-    return EXT_TO_LANGUAGE.get(ext)
+    return EXT_TO_LANGUAGE.get(path.suffix.lower())
 
 
 def count_lines(text: str) -> Tuple[int, int]:
@@ -826,7 +804,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     <footer class="page-footer">
     统计口径：排除 node_modules / target / dist / pkg / .svelte-kit / .git / 锁文件；
-    仅统计 Rust / C++ (hpp·cpp·h) / CMake / GLSL / TypeScript / Svelte / CSS / Python / Markdown / JavaScript / HTML；
+    仅统计 Rust / TypeScript / Svelte / CSS / Python / Markdown / JavaScript / HTML；
     行数为非空行。AI 标识支持文件级与模块级（<code>mod</code> 块）；「混合」在按行数时计入 AI 侧。
     由 <code>scripts/source-composition.py</code> 生成。
   </footer>

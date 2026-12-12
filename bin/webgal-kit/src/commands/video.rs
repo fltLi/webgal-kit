@@ -2,16 +2,18 @@
 
 //! `video` 子命令: 把项目导出为视频。
 //!
-//! `--dry-run` 只编译导出计划并报告时长、帧数与编译期警告, 全平台可用;
-//! 真正的渲染依赖静态链接的 C++/Vulkan 渲染器, 只有 Windows 构建具备该能力,
-//! 其他平台会返回明确的错误。
+//! `--dry-run` 只编译导出计划并报告时长、帧数与编译期警告;
+//! 真实导出在 Windows / macOS / Linux 上使用同一套 Rust + wgpu 渲染器,
+//! 编码与封装依赖用户自装的 ffmpeg。
 //!
 //! 参数映射与 Ink 的导出表单保持一致: 高度走 `auto_width` 由舞台宽高比推导宽度,
 //! 码率缺省交给渲染器 (8000 kbps), 图层开关在计划编译完成后裁剪。
 
-use std::path::PathBuf;
-#[cfg(windows)]
-use std::{io::IsTerminal, path::Path, sync::Mutex};
+use std::{
+    io::IsTerminal,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
@@ -24,12 +26,10 @@ use webgal_video_export::{
 /// 视频编码后端
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum EncoderArg {
-    /// 先试 Media Foundation, 失败回退 ffmpeg
+    /// 自动 (当前统一走 ffmpeg)
     #[default]
     Auto,
-    /// 只用 Media Foundation
-    Mf,
-    /// 只用外部 ffmpeg
+    /// 外部 ffmpeg
     Ffmpeg,
 }
 
@@ -184,16 +184,7 @@ pub async fn run(args: VideoArgs) -> Result<i32> {
         return dry_run(&args, &options);
     }
 
-    #[cfg(windows)]
-    {
-        render_video(&args, options)
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = options;
-        bail!("video 渲染仅支持 Windows; 可用 --dry-run 只编译并检查导出计划")
-    }
+    render_video(&args, options)
 }
 
 fn build_options(args: &VideoArgs) -> Result<ExportOptions> {
@@ -354,20 +345,17 @@ fn print_warnings(warnings: &[webgal_video_export::plan::Warning]) {
 ///
 /// 终端下在同一行刷新, 阶段变化时换行; 非终端只在阶段开始时输出一行,
 /// 避免把日志变成成百上千行。
-#[cfg(windows)]
 struct VideoProgress {
     tty: bool,
     state: Mutex<ProgressState>,
 }
 
-#[cfg(windows)]
 #[derive(Default)]
 struct ProgressState {
     phase: String,
     active: bool,
 }
 
-#[cfg(windows)]
 impl VideoProgress {
     fn new() -> Self {
         Self {
@@ -421,7 +409,6 @@ impl VideoProgress {
     }
 }
 
-#[cfg(windows)]
 fn render_video(args: &VideoArgs, options: ExportOptions) -> Result<i32> {
     use webgal_video_export::render::{
         Callbacks, Encoder, FxaaMode, RenderOptions, Status, from_plan, render,
@@ -441,7 +428,6 @@ fn render_video(args: &VideoArgs, options: ExportOptions) -> Result<i32> {
     let mut render_options = RenderOptions::new(&output);
     render_options.encoder = match args.encoder {
         EncoderArg::Auto => Encoder::Auto,
-        EncoderArg::Mf => Encoder::MediaFoundation,
         EncoderArg::Ffmpeg => Encoder::Ffmpeg,
     };
     render_options.audio_only = args.audio_only;
@@ -508,7 +494,6 @@ fn render_video(args: &VideoArgs, options: ExportOptions) -> Result<i32> {
     }
 }
 
-#[cfg(windows)]
 fn default_output(args: &VideoArgs) -> PathBuf {
     let name = args
         .project
@@ -519,28 +504,36 @@ fn default_output(args: &VideoArgs) -> PathBuf {
     args.project.join(format!("{name}.{extension}"))
 }
 
-/// 解析 Cubism Core 路径: 显式参数 → 程序目录 → Ink 数据目录
-#[cfg(windows)]
+/// 解析 Cubism Core 路径: 显式参数 → 程序目录 → Ink 数据目录。
 fn resolve_live2d_core(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = explicit {
         return path.is_file().then(|| path.to_path_buf());
     }
-
+    let candidates: &[&str] = if cfg!(windows) {
+        &["Live2DCubismCore.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["libLive2DCubismCore.dylib"]
+    } else {
+        &["libLive2DCubismCore.so"]
+    };
     if let Ok(executable) = std::env::current_exe()
         && let Some(dir) = executable.parent()
     {
-        let beside = dir.join("Live2DCubismCore.dll");
-        if beside.is_file() {
-            return Some(beside);
+        for name in candidates {
+            let beside = dir.join(name);
+            if beside.is_file() {
+                return Some(beside);
+            }
         }
     }
-
     let appdata = std::env::var_os("APPDATA")?;
-    let installed = PathBuf::from(appdata)
+    let dir = PathBuf::from(appdata)
         .join("com.fltli.webgalink")
-        .join("live2d")
-        .join("Live2DCubismCore.dll");
-    installed.is_file().then_some(installed)
+        .join("live2d");
+    candidates
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 #[cfg(test)]

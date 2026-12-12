@@ -75,7 +75,6 @@
 
   const ENCODER_OPTIONS = [
     { value: 'auto', label: '自动' },
-    { value: 'mf', label: 'Media Foundation' },
     { value: 'ffmpeg', label: 'Ffmpeg' },
   ];
 

@@ -2,9 +2,10 @@
 
 //! 时间键单调性: `-next` 链不推进时钟, 动画帧与随后同刻的换图/变换会以
 //! “先动画、后换图”的顺序写进计划。`Compiler::finish` 必须做**稳定**排序,
-//! 否则 C++ 的 `upper_bound` 会查到错误的键, 画面会静默跳变。
+//! 否则按时间查询会取到错误的键, 画面会静默跳变。
 
-use std::path::PathBuf;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::{
     config::ExportConfig,
@@ -14,8 +15,7 @@ use webgal_video_export::{
 };
 
 fn plan_for(scene: &str) -> Plan {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation");
-    let project = Project::open(path).expect("open animation fixture");
+    let project = Project::open(fixtures::dir("animation")).expect("open animation fixture");
     let config = ExportConfig::default();
     let policy = ChoicePolicy::new(&config.choices);
     let start = StartOptions {
@@ -133,7 +133,7 @@ fn background_keys_are_sorted_stably_after_a_next_chain() {
     assert_eq!(
         times,
         vec![0, 0, 0, 0, 250_000, 750_000],
-        "同刻键必须保持插入顺序，后续帧不能被换图挤到前面"
+        "同刻键必须保持插入顺序, 后续帧不能被换图挤到前面"
     );
 
     // 稳定排序后, t=0 的四帧顺序应当是: 先换图、再动画两帧、最后同刻换图。

@@ -2,30 +2,24 @@
 
 //! 用户音量设置必须进入计划: BGM 按 `bgmVolume`, 语音按 `vocalVolume`。
 
-mod common;
+#[path = "common/files.rs"]
+mod files;
+#[path = "common/wav.rs"]
+mod wav;
 
-use std::fs;
-use std::path::Path;
-
-use webgal_video_export::api::{ExportOptions, build_plan};
-use webgal_video_export::plan::AudioKind;
-
-fn write(root: &Path, relative: &str, bytes: &[u8]) {
-    let path = root.join(relative);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create dir");
-    }
-    fs::write(path, bytes).expect("write fixture");
-}
+use webgal_video_export::{
+    api::{ExportOptions, build_plan},
+    plan::AudioKind,
+};
 
 #[test]
 fn bgm_and_vocal_apply_the_user_volume() {
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
-    write(root, "game/config.txt", b"Game_name:Volume;\n");
-    write(root, "game/bgm/theme.wav", b"RIFF");
-    write(root, "game/vocal/theme.wav", &common::silence_wav(1));
-    write(
+    files::write(root, "game/config.txt", b"Game_name:Volume;\n");
+    files::write(root, "game/bgm/theme.wav", b"RIFF");
+    files::write(root, "game/vocal/theme.wav", &wav::silence(1));
+    files::write(
         root,
         "game/scene/start.txt",
         b"bgm:theme.wav -volume=50;\nsay:hello -vocal=theme.wav;\nend;\n",
