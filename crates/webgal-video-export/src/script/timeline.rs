@@ -5,8 +5,10 @@
 //! 离线导出在编译期决定 `choose` 的走向, 但菜单本身仍会在视频里展示。
 //! 变量、运行时输入与循环直接报错, 不做“猜一个值”的降级。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 use expression::{EmptyEvaluationContext, Expression};
 use webgal_language_core::{
@@ -2053,32 +2055,19 @@ fn animation_steps(t0: u64, frames: &[AnimationFrame]) -> impl Iterator<Item = (
     })
 }
 
-/// 视频时长由 C++ 渲染器的 Media Foundation 实现; 计划编译阶段只消费结果。
+/// 视频时长由 ffmpeg-sidecar 的元数据事件读取; 计划编译阶段只消费结果。
 fn probe_video_duration(path: &Path) -> std::result::Result<u64, String> {
-    #[cfg(windows)]
-    {
-        webgal_video_render_sys::probe_video_duration(path).map_err(|error| error.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        Err("视频时长探测仅在 Windows 可用".to_owned())
-    }
+    probe_media_duration(path)
 }
 
-/// 音频时长由 C++ 渲染器里与混音器相同的解码器提供; 计划编译阶段只消费结果。
-///
-/// 非 Windows 上渲染器不存在、导出本身也不可用; 这里返回 0 让计划仍能编译。
 fn probe_audio_duration(path: &Path) -> std::result::Result<u64, String> {
-    #[cfg(windows)]
-    {
-        webgal_video_render_sys::probe_audio_duration(path).map_err(|error| error.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        Ok(0)
-    }
+    probe_media_duration(path)
+}
+
+fn probe_media_duration(path: &Path) -> std::result::Result<u64, String> {
+    let info = crate::media::ffmpeg::probe(path, None).map_err(|error| error.to_string())?;
+    info.duration_us
+        .ok_or_else(|| format!("无法读取时长: {}", path.display()))
 }
 
 /// 把 `-blink` 的部分字段覆盖到当前参数上; 未写的字段沿用旧值。
@@ -2231,8 +2220,9 @@ fn rgba(value: Option<webgal_language_core::element::Color>, default: [f32; 4]) 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::cell::Cell;
+
+    use super::*;
 
     /// 同一 `(kind, raw)` 只解析一次。
     #[test]

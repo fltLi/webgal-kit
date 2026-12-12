@@ -2,7 +2,7 @@
 
 //! 导出器错误类型。
 //!
-//! 渲染阶段失败由 `webgal-video-render-sys` 的 `Error` 表达, 本 crate 只报告项目与编译问题。
+//! 渲染阶段失败由本 crate 的 `RenderError` 表达, 计划编译只报告项目与配置问题。
 
 use std::path::PathBuf;
 

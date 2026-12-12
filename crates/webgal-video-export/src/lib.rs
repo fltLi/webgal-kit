@@ -2,12 +2,37 @@
 
 //! WebGAL 项目视频导出。
 //!
-//! 该 crate 负责读取 WebGAL 项目、把线性/静态分支编译成时间线 (`plan::Plan`), 并通过
-//! `webgal-video-render-sys` 完成计划映射、视频时长探测与渲染入口。实际的 Vulkan
-//! 渲染与编码由静态链接的 C++ 渲染器完成。
+//! 该 crate 读取 WebGAL 项目、把线性/静态分支编译成时间线 (plan::Plan), 再由 render
+//! 模块解析成渲染场景, 用 wgpu 离屏渲染并通过外部 ffmpeg 编码。媒体栈与 ffmpeg
+//! 调用在 media 模块。
 //!
-//! **平台边界**: 只支持 Windows x64。计划编译部分保持普通 Rust, 但媒体栈、探测与
-//! 渲染入口都是 Windows 实现。
+//! # 渲染口径
+//!
+//! - 时间统一用微秒, 舞台坐标 y 向下 (写顶点时才翻成 NDC); 输出目标是
+//!   `Bgra8Unorm` 非 sRGB, 与 ffmpeg 的 yuv420p/bt709 编码链路配套。
+//! - 场景在 `render_w × render_h` 上渲染 (SSAA 时是输出的 2 倍); 文字/UI/视频等
+//!   叠层画在 AA 之后的 1x 输出目标上, 不参与抗锯齿。
+//! - Live2D 遮罩是每个 drawable 一张 128×128 R8 覆盖图 (源纹理 alpha ≥ 0.5 写 1,
+//!   被裁片元 < 0.5 discard); 每个 drawable 都参与绘制 (含只作遮罩源的), 整层
+//!   alpha 用"画模型前整帧快照按 (1-alpha) 盖回", blend mode 与旧 Vulkan 实现
+//!   一致地按普通 alpha 混合处理。改动这些口径前先读 `render/scene_renderer.rs`
+//!   与 `shaders/mesh.wgsl` 的头注释。
+//! - 几何/UV/tint/mask uv 与逐 drawable 参数都在 CPU 侧算好, shader 只做采样、
+//!   混合与 SDF; 不为单个 draw 引入 push constant 或额外 render pass。
+//!
+//! # 预览与测试
+//!
+//! - 预览每秒最多回调一次, 宽 480 的 PNG (快速压缩), debug/release 同一套逻辑;
+//!   回调在渲染线程上执行, 不得阻塞编码线程。
+//! - 无 GPU/ffmpeg 的用例打印"跳过 …"后返回, 不允许静默通过; 像素回归在
+//!   `tests/render_pixels.rs` / `tests/filter_pixels.rs`, CI 用 lavapipe 跑;
+//!   性能基准的环境变量见 `tests/bench_export.rs` 文件头。
+//!
+//! # 行为对齐
+//!
+//! 旧 C++/Vulkan 实现只存在于 git 历史 (`native/webgal-video-render`), 工作树里
+//! 不再保留 C++ 工具链; 行为有疑问时以 `git show HEAD:native/webgal-video-render/...`
+//! 为准, 代码注释只写最终约束, 不写版本演变。
 
 pub use config::*;
 pub use error::*;
@@ -15,14 +40,13 @@ pub use error::*;
 pub mod api;
 pub mod config;
 pub mod error;
+pub mod media;
 pub mod plan;
 pub mod project;
-/// 计划到 C++ 渲染器的转换; 只在 Windows 提供。
-#[cfg(windows)]
 pub mod render;
 pub mod script;
 
 mod util;
 
-/// 导出器版本, 与 `Cargo.toml` 保持一致.
+/// 导出器版本, 与 Cargo.toml 保持一致.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

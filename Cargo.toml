@@ -23,7 +23,6 @@ webgal-simulate.path = "./crates/webgal-simulate"
 webgal-sentence-macro.path = "./crates/webgal-sentence-macro"     # private
 webgal-snapshot.path = "./crates/webgal-snapshot"
 webgal-video-export.path = "./crates/webgal-video-export"
-webgal-video-render-sys.path = "./crates/webgal-video-render-sys" # private
 
 tracing = "0.1"
 anyhow = "1.0"

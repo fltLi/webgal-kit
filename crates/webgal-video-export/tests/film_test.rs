@@ -2,28 +2,20 @@
 
 //! `filmMode` 是持续状态, 不是一次性演出; 计划里要保留启用/关闭的时间点。
 
-use std::fs;
-use std::path::Path;
+#[path = "common/files.rs"]
+mod files;
 
 use webgal_video_export::api::{ExportOptions, build_plan};
-
-fn write(root: &Path, relative: &str, text: &str) {
-    let path = root.join(relative);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create dir");
-    }
-    fs::write(path, text).expect("write fixture");
-}
 
 #[test]
 fn film_mode_changes_state_at_statement_time() {
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
-    write(root, "game/config.txt", "Game_name:Film;\n");
-    write(
+    files::write(root, "game/config.txt", b"Game_name:Film;\n");
+    files::write(
         root,
         "game/scene/start.txt",
-        "\
+        b"\
 filmMode:on;
 say:first;
 wait:100;

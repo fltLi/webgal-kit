@@ -6,8 +6,10 @@
 //! `-continue` 在演出结束时主动继续, `wait`/intro/视频结束时也会结算其它非 hold 演出。
 //! 导出按同一套语义排时间线: 非 `-next` 语句要等所有阻塞演出结束; `-next` 链内不等待。
 
-use std::fs;
-use std::path::{Path, PathBuf};
+#[path = "common/files.rs"]
+mod files;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::{
     config::ExportConfig,
@@ -16,25 +18,16 @@ use webgal_video_export::{
     script::{ChoicePolicy, compile},
 };
 
-fn write(root: &Path, relative: &str, bytes: &[u8]) {
-    let path = root.join(relative);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create dir");
-    }
-    fs::write(path, bytes).expect("write fixture");
-}
-
 /// 用一段内联脚本编译计划; `bg.png` 从 minimal fixture 复制过来(只测时序, 不渲染)。
 fn compile_scene(scene: &str) -> Plan {
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
-    write(root, "game/config.txt", b"Game_name:Keep;\n");
-    write(root, "game/scene/start.txt", scene.as_bytes());
+    files::write(root, "game/config.txt", b"Game_name:Keep;\n");
+    files::write(root, "game/scene/start.txt", scene.as_bytes());
     if scene.contains("bg.png") {
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/minimal/game/background/bg.png");
-        let bytes = fs::read(source).expect("read bg fixture");
-        write(root, "game/background/bg.png", &bytes);
+        let bytes = std::fs::read(fixtures::dir("minimal/game/background/bg.png"))
+            .expect("read bg fixture");
+        files::write(root, "game/background/bg.png", &bytes);
     }
     let project = Project::open(root).expect("open project");
     let config = ExportConfig::default();

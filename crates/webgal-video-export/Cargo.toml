@@ -13,14 +13,26 @@ repository.workspace = true
 expression.workspace = true
 
 webgal-language-core = { workspace = true, features = ["serde"] }
-webgal-video-render-sys.workspace = true
 
+tracing.workspace = true
 thiserror.workspace = true
 
 serde.workspace = true
 serde_json.workspace = true
 
+tempfile.workspace = true
 walkdir.workspace = true
+libloading = "0.9"
+image = "0.25"
+fontdue = "0.9"
+bytemuck = { version = "1.25", features = ["derive"] }
+pollster = "1.0"
+
+wgpu = "31.0.1"
+ffmpeg-sidecar = { version = "2.7.1", default-features = false }
 
 [dev-dependencies]
+anyhow.workspace = true
+
 tempfile.workspace = true
+naga = { version = "31.0.1", features = ["wgsl-in"] }

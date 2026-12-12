@@ -7,7 +7,8 @@
 //! 到达本帧还要往前走多久 (`key_progress`)。所以第 i 帧落在第 i-1 段结束处,
 //! 第一帧是起点状态、时长为 0。
 
-use std::path::PathBuf;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::{
     config::ExportConfig,
@@ -17,8 +18,7 @@ use webgal_video_export::{
 };
 
 fn plan_for(scene: &str) -> Plan {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation");
-    let project = Project::open(path).expect("open animation fixture");
+    let project = Project::open(fixtures::dir("animation")).expect("open animation fixture");
     let config = ExportConfig::default();
     let policy = ChoicePolicy::new(&config.choices);
     let start = StartOptions {
@@ -256,7 +256,7 @@ fn pixi_perform_records_a_segment() {
     assert!(has_warning(&plan, "WG_PERFORM_NAME"), "未知演出名要报出来");
     assert!(
         !has_warning(&plan, "WG_PARTICLE_PENDING"),
-        "渲染器已经能画粒子, 不再需要这条临时提示"
+        "粒子演出已实现, 计划阶段不应再报未实现提示"
     );
 }
 

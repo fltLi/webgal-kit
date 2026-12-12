@@ -7,7 +7,8 @@
 //! 2. 不带 `-next` 的 `setTransform` 仍然会推进时间线(表演结束后才继续);
 //! 3. 换立绘(`changeFigure` 首次出现)标记 `snap_transform`, 只淡入不插值。
 
-use std::path::PathBuf;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::{
     config::ExportConfig,
@@ -16,8 +17,7 @@ use webgal_video_export::{
 };
 
 fn plan() -> webgal_video_export::plan::Plan {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal");
-    let project = Project::open(path).expect("open minimal fixture");
+    let project = Project::open(fixtures::dir("minimal")).expect("open minimal fixture");
     let config = ExportConfig::default();
     let policy = ChoicePolicy::new(&config.choices);
     compile(&project, &config, &policy).expect("compile")

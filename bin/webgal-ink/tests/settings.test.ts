@@ -90,7 +90,7 @@ describe('normalizeSettings', () => {
         resolution: '480',
         fps: '60',
         bitrate: '16000',
-        encoder: 'mf',
+        encoder: 'ffmpeg',
         content: 'audio',
         bgmVolume: '80',
         vocalVolume: '40',

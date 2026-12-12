@@ -7,7 +7,7 @@
 //! * `check` - 项目或单个场景的诊断;
 //! * `format` - 项目或单个文件的格式化;
 //! * `snapshot` - 项目快照打包;
-//! * `video` - 视频导出 (仅 Windows 可渲染, `--dry-run` 全平台可用).
+//! * `video` - 视频导出 (`--dry-run` 只编译计划).
 //!
 //! 退出码约定: `0` 成功, `1` 检查未通过或任务失败, `2` 参数 / IO / 平台不支持.
 
@@ -36,7 +36,7 @@ enum Command {
     Format(commands::format::FormatArgs),
     /// 打包项目快照
     Snapshot(commands::snapshot::SnapshotArgs),
-    /// 导出视频 (仅 Windows 可渲染)
+    /// 导出视频
     Video(Box<commands::video::VideoArgs>),
 }
 

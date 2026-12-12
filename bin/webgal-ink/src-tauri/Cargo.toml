@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = ["video-export"]
-video-export = ["dep:webgal-video-export"] # 视频导出 (仅 Windows)
+video-export = ["dep:webgal-video-export"] # 视频导出
 
 [dependencies]
 webgal-language-core = { workspace = true, features = ["serde"] }

@@ -2,17 +2,14 @@
 
 //! 图层/音轨开关必须在计划阶段真正生效, 而不是只停留在 UI 上。
 
-use std::path::PathBuf;
+#[path = "common/fixture.rs"]
+mod fixtures;
 
 use webgal_video_export::api::{ExportOptions, build_plan};
 
-fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal")
-}
-
 #[test]
 fn defaults_keep_every_layer_and_audio() {
-    let plan = build_plan(&ExportOptions::new(fixture())).expect("build plan");
+    let plan = build_plan(&ExportOptions::new(fixtures::dir("minimal"))).expect("build plan");
     assert!(plan.meta.ui);
     assert!(!plan.background.is_empty());
     assert!(!plan.figures.is_empty());
@@ -22,7 +19,7 @@ fn defaults_keep_every_layer_and_audio() {
 
 #[test]
 fn layer_and_audio_switches_prune_the_plan() {
-    let mut options = ExportOptions::new(fixture());
+    let mut options = ExportOptions::new(fixtures::dir("minimal"));
     options.config.layers.background = false;
     options.config.layers.figures = false;
     options.config.layers.ui = false;

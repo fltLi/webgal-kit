@@ -24,7 +24,7 @@
 - **快照打包**：按引用收集项目资源，生成便于归档与传播的源工程 ZIP
 - **文本处理**：识别小说对话与断句，分配对话者并转换为原始脚本
 
-[^1]: 真实渲染需要 Windows x64 和支持 Vulkan 的 GPU；Live2D 动作与表情需要 `Live2DCubismCore.dll`（Cubism 3/4/5）。
+[^1]: 视频导出需要用户自装 `ffmpeg`；Live2D 需要自备对应平台的 `Live2DCubismCore` 动态库（Cubism 3/4/5）。
 
 ## :rocket: 使用
 
@@ -65,9 +65,6 @@ bun run --cwd bin/webgal-ink dev:desktop
 
 该命令会安装前端依赖并启动 Tauri，也可以在 VS Code 中运行 **Launch Ink Editor** 调试配置。
 
-> [!NOTE]
-> Ink 可在 Linux、Windows 与 macOS 上构建；视频真实渲染需要 Windows x64 和支持 Vulkan 的 GPU。
-
 ### :package: WebGAL Kit 命令行工具
 
 统一的命令行入口，适合交互终端、脚本与 CI。构建二进制：
@@ -90,7 +87,3 @@ cargo build -p webgal-kit --release
 
 - **Code**: MPL-2.0, 2026, fltLi
 - **WebGAL Document**: MPL-2.0, derived from <a id="documentation-license">[OpenWebGAL/WebGAL_Doc](https://github.com/OpenWebGAL/WebGAL_Doc)</a>
-
-> [!NOTE]
->
-> 第三方依赖与素材的许可声明见 [THIRD_PARTY_NOTICES.md](./docs/THIRD_PARTY_NOTICES.md)。
