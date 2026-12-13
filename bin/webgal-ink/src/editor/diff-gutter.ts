@@ -2,13 +2,12 @@
 
 // 差异色块的行装饰: 把行改动 (A/M/D) 映射成 Monaco 的整行装饰。
 //
-// 两个来源共用这一份: git 行内差异 (后端 `git_file_changes`) 与文本预处理各步的改动
-// (前端 `editor/line-diff`), 因此这里只认 `{ line, kind }`。
+// Git 行内差异与文本预处理差异都由后端生成, 因此这里只认 `{ line, kind }` 并负责映射到 Monaco。
 
-import type { LineChange, LineChangeKind } from './line-diff';
+import type { DiffLineChange } from '../commands/diff';
 
 /** 每类改动对应的高亮 class (样式见 styles.css) */
-export const DIFF_GUTTER_CLASS: Record<LineChangeKind, string> = {
+export const DIFF_GUTTER_CLASS: Record<DiffLineChange['kind'], string> = {
   A: 'diff-gutter-added',
   M: 'diff-gutter-modified',
   D: 'diff-gutter-deleted',
@@ -32,7 +31,7 @@ export interface DiffGutterMark {
  * 因此这里一律取到 `lineMaxColumn`; 顺带行号也可能超出文档 (文档比差异来源短) 需要夹住。
  */
 export function diffGutterMarks(
-  changes: readonly LineChange[],
+  changes: readonly DiffLineChange[],
   lineCount: number,
   lineMaxColumn: (lineNumber: number) => number
 ): DiffGutterMark[] {

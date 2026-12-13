@@ -7,6 +7,7 @@
 
 import { noteDiskContent } from './editor/disk-sync.svelte';
 import { fs } from './lib/fs';
+import { confirmIncompleteNovelClose } from './novel/close-confirm';
 import { useAppStore } from './state/store.svelte';
 
 export type UnsavedChoice = 'save' | 'discard' | 'cancel';
@@ -65,20 +66,22 @@ export function resolveUnsaved(choice: UnsavedChoice): void {
  * 请求关闭窗口。
  *
  * 标题栏的关闭按钮与系统关闭按钮都走这里 —— 两条路径各自实现一遍, 迟早出现"点标题栏的叉
- * 不问、点系统的叉才问"这类不一致。
+ * 不问、点系统的叉才问"这类不一致。未完成的文本预处理与未保存文档按顺序确认。
  *
  * 应用内确认通过后置 `allowWindowClose`, 使 `onCloseRequested` 再收到事件时直接放行。
  */
 export function requestClose(): void {
-  const dirty = useAppStore.getState().documents.some((doc) => doc.dirty);
-  if (!dirty) {
-    allowWindowClose = true;
-    void closeWindow();
-    return;
-  }
-  confirmClose(() => {
-    allowWindowClose = true;
-    void closeWindow();
+  confirmIncompleteNovelClose(() => {
+    const dirty = useAppStore.getState().documents.some((doc) => doc.dirty);
+    if (!dirty) {
+      allowWindowClose = true;
+      void closeWindow();
+      return;
+    }
+    confirmClose(() => {
+      allowWindowClose = true;
+      void closeWindow();
+    });
   });
 }
 

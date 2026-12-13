@@ -17,8 +17,9 @@
   import * as monaco from 'monaco-editor';
   import { onDestroy, onMount, untrack } from 'svelte';
 
+  import { textDiff } from '../commands/diff';
   import { diffGutterMarks } from '../editor/diff-gutter';
-  import { diffLines } from '../editor/line-diff';
+  import { createInlineDiffZoneController } from '../editor/inline-diff-zone';
   import { createEditorBlockEmphasisController } from '../novel/block-emphasis';
   import { createEditorHost, createNovelModel, NOVEL_LANGUAGE_ID } from '../novel/monaco';
   import { getOrCreateSession, novelModelUri, releaseSession } from '../novel/registry';
@@ -32,6 +33,8 @@
 
   let host: HTMLDivElement | undefined = $state();
   let editor: monaco.editor.IStandaloneCodeEditor | null = null;
+  let inlineDiffController: ReturnType<typeof createInlineDiffZoneController> | null = null;
+  const DIFF_DEBOUNCE_MS = 100;
   /*
    * 会话与 model uri 按选项卡 id 取,**只取一次**。
    *
@@ -108,6 +111,15 @@
     const editorHost = createEditorHost(monaco, instance);
     session.attach(editorHost);
 
+    const cursorPath = `novel:${sessionId}`;
+    const storedCursor = appStore.cursors[cursorPath];
+    if (storedCursor) {
+      const lineNumber = Math.min(Math.max(1, storedCursor.line), model.getLineCount());
+      const column = Math.min(Math.max(1, storedCursor.column), model.getLineMaxColumn(lineNumber));
+      instance.setPosition({ lineNumber, column });
+      instance.revealPositionInCenterIfOutsideViewport({ lineNumber, column });
+    }
+
     /*
      * 第 3 步的"当前对话段"箭头。
      *
@@ -129,35 +141,78 @@
      *
      * * 第 2 步看自动处理的结果又被手动改了什么 (基准是预处理结果);
      * * 第 3 步看说话者分配改了什么 (基准是进入本步时的文本)。
-     * 基准由会话给出 (`stepBaseline`), 这里只负责算差异、画色块。
+     * 基准由会话给出 (`stepBaseline`), 差异由后端统一计算, 这里负责显示。
      *
      * 这两步的文字本身是"改过的稿子", 没有差异色块就只能靠肉眼记住原文。
      */
     const diffDecorations = instance.createDecorationsCollection();
-    const syncDiff = () => {
+    let diffTimer: ReturnType<typeof setTimeout> | null = null;
+    let diffRequestToken = 0;
+    let lastDiffInput: { step: number; baseline: string; text: string } | null = null;
+    let currentDiff: Awaited<ReturnType<typeof textDiff>> | null = null;
+    const inlineDiff = createInlineDiffZoneController({
+      editor: instance,
+      getStyle: () => ({
+        fontFamily: instance.getOption(monaco.editor.EditorOption.fontFamily),
+        fontSize: instance.getOption(monaco.editor.EditorOption.fontSize),
+        lineHeight: instance.getOption(monaco.editor.EditorOption.lineHeight),
+      }),
+      loadRegion: async (line) => {
+        const region = currentDiff?.regions.find((item) => line >= item.startLine && line <= item.endLine);
+        return region ? { rows: region.rows, anchor: region.anchor } : null;
+      },
+    });
+    inlineDiffController = inlineDiff;
+    const syncDiff = (): void => {
       const current = session.getState();
       const model = instance.getModel();
       if (!model || current.stepBaseline === null || (current.step !== 2 && current.step !== 3)) {
+        if (diffTimer) clearTimeout(diffTimer);
+        diffTimer = null;
+        diffRequestToken += 1;
+        lastDiffInput = null;
+        currentDiff = null;
         diffDecorations.clear();
         return;
       }
-      const marks = diffGutterMarks(diffLines(current.stepBaseline, current.text), model.getLineCount(), (line) =>
-        model.getLineMaxColumn(line)
-      );
-      diffDecorations.set(
-        marks.map((mark) => ({
-          range: new monaco.Range(mark.lineNumber, 1, mark.lineNumber, mark.endColumn),
-          options: { linesDecorationsClassName: mark.className },
-        }))
-      );
+      if (
+        lastDiffInput?.step === current.step &&
+        lastDiffInput.baseline === current.stepBaseline &&
+        lastDiffInput.text === current.text
+      )
+        return;
+
+      const input = { step: current.step, baseline: current.stepBaseline, text: current.text };
+      lastDiffInput = input;
+      currentDiff = null;
+      if (diffTimer) clearTimeout(diffTimer);
+      const token = ++diffRequestToken;
+      diffTimer = setTimeout(() => {
+        diffTimer = null;
+        void textDiff(input.baseline, input.text).then(
+          (result) => {
+            if (token !== diffRequestToken || instance.getModel() !== model) return;
+            currentDiff = result;
+            const marks = diffGutterMarks(result.changes, model.getLineCount(), (line) => model.getLineMaxColumn(line));
+            diffDecorations.set(
+              marks.map((mark) => ({
+                range: new monaco.Range(mark.lineNumber, 1, mark.lineNumber, mark.endColumn),
+                options: { linesDecorationsClassName: mark.className },
+              }))
+            );
+          },
+          (error: unknown) => {
+            if (token !== diffRequestToken) return;
+            diffDecorations.clear();
+            console.error('计算文本预处理差异失败', error);
+          }
+        );
+      }, DIFF_DEBOUNCE_MS);
     };
 
     /*
-     * 会话内部就地改模型, 因此每次变化都重新取一次快照、递增令牌, 并重画两种装饰。
-     *
-     * 装饰跟着会话事件走 (而不是起一个定时器反复重画): 会话在光标换段、内容变化、步骤流转时
-     * 都会 `emit` (见 `packages/webgal-novel-preprocess` 的 `session.ts`), 事件驱动既及时
-     * 又不会每秒重设好多次装饰 —— 后者会让编辑器看起来在"闪"。
+     * 会话也会因光标和对话段变化而 emit, 只有差异输入变化才需要重新请求后端。
+     * 请求期间保留现有色块, 新结果整体替换; 令牌会丢弃已过期的响应。
      */
     const unsubscribe = session.subscribe(() => {
       sessionState = session.getState();
@@ -172,17 +227,50 @@
      * 状态栏的行/列由这里上报。
      *
      * 预处理卡不是"文档", 但状态栏是全局的: 不上报的话它会一直停在上一个文档的位置。
-     * 路径加 `novel:` 前缀与真实文件区分开, 也因此不进 `cursors` 留档表 —— 那个表是给
-     * "切走再切回来恢复光标"用的, 预处理卡由会话自己记住位置。
+     * 路径加 `novel:` 前缀与真实文件区分开, 并用同一份光标留档表在标签页切换后恢复位置。
      */
     const cursorSub = instance.onDidChangeCursorPosition((event) => {
-      actions.setCursor({ path: `novel:${sessionId}`, line: event.position.lineNumber, column: event.position.column });
+      const cursor = { line: event.position.lineNumber, column: event.position.column };
+      actions.setCursor({ path: cursorPath, ...cursor });
+      actions.rememberCursor(cursorPath, cursor);
+    });
+    const position = instance.getPosition();
+    if (position) {
+      const cursor = { line: position.lineNumber, column: position.column };
+      actions.setCursor({ path: cursorPath, ...cursor });
+      actions.rememberCursor(cursorPath, cursor);
+    }
+
+    const gutterClickSub = instance.onMouseDown((event) => {
+      const target = event.target;
+      if (target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS) {
+        if (inlineDiff.openLine() !== null) {
+          const element = event.target.element as HTMLElement | null;
+          if (!element?.closest('.inline-diff-zone')) inlineDiff.close();
+        }
+        return;
+      }
+
+      const line = target.position?.lineNumber;
+      if (line) void inlineDiff.toggle(line);
+    });
+    const escapeSub = instance.onKeyDown((event) => {
+      if (event.keyCode !== monaco.KeyCode.Escape || inlineDiff.openLine() === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      inlineDiff.close();
     });
 
     return () => {
+      if (diffTimer) clearTimeout(diffTimer);
+      diffRequestToken += 1;
       cursorSub.dispose();
+      gutterClickSub.dispose();
+      escapeSub.dispose();
       unsubscribe();
       emphasis.dispose();
+      inlineDiff.dispose();
+      inlineDiffController = null;
       instance.dispose();
       // 只解绑宿主, **不销毁会话** —— 切走再切回来要恢复同一步
       releaseSession(sessionId);
@@ -258,6 +346,7 @@
       fontSize: settings.editorFontSize,
       wordWrap: settings.editorWordWrap ? 'on' : 'off',
     });
+    inlineDiffController?.restyle();
   });
 
   /** 光标位置上报 (状态栏显示字数/行数)。 */

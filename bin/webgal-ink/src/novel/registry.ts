@@ -27,6 +27,11 @@ export function getOrCreateSession(id: string, host: IEditorHost): NovelSession 
   return session;
 }
 
+/** 读取选项卡当前会话快照; 未挂载过的选项卡没有可恢复的预处理进度。 */
+export function novelSessionState(id: string): ReturnType<NovelSession['getState']> | null {
+  return sessions.get(id)?.getState() ?? null;
+}
+
 /** 选项卡切换时解绑宿主 (保留会话状态, 供重新挂载后恢复)。 */
 export function releaseSession(id: string): void {
   sessions.get(id)?.detach();

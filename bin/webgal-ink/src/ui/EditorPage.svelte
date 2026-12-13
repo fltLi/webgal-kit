@@ -19,6 +19,7 @@
   import { conflictFor, setActiveDocument, startDiskSync, stopDiskSync } from '../editor/disk-sync.svelte';
   import { refreshGitStatus, startGitWatcher, stopGitWatcher } from '../git/status';
   import { closeProject } from '../project';
+  import { confirmIncompleteNovelClose } from '../novel/close-confirm';
   import { makeNovelTab } from '../tabs/model';
   import {
     activeConfigDocumentOf,
@@ -187,7 +188,7 @@
       icon="ArrowLeft"
       iconSize={20}
       title="关闭项目"
-      onclick={() => confirmClose(() => void closeProject())}
+      onclick={() => confirmIncompleteNovelClose(() => confirmClose(() => void closeProject()))}
     />
     <span class="project-name" title={projectName ?? '未命名项目'}>{projectName ?? '未命名项目'}</span>
     <Button

@@ -145,6 +145,24 @@ pub struct InlineRegion {
     pub anchor: u32,
 }
 
+/// 纯文本比较结果, 同时供差异色块与内联差异展开使用。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDiffResult {
+    pub changes: Vec<InlineChange>,
+    pub regions: Vec<TextDiffRegion>,
+}
+
+/// 纯文本差异块, 行范围用于从色块行定位对应内联区域。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDiffRegion {
+    pub rows: Vec<DiffRow>,
+    pub anchor: u32,
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
 // -------- 工具函数 --------
 
 fn open_repo(path: &str) -> Result<Repository, String> {
@@ -182,28 +200,9 @@ fn is_binary(bytes: &[u8]) -> bool {
     bytes.contains(&0)
 }
 
-/// 生成编辑器行差异: 始终比较文件当前内容与 HEAD 历史内容。
-/// 使用 `similar` 的行级差异, 因此编辑器尚未落盘的内容也能参与比较。
-fn editor_diff_lines(
-    repo: &Repository,
-    file: &str,
-    content: Option<String>,
-) -> Result<Vec<(char, Option<u32>, String)>, String> {
-    let head = head_tree(repo)
-        .as_ref()
-        .and_then(|tree| tree_blob(repo, tree, file))
-        .unwrap_or_default();
-    let disk = repo
-        .workdir()
-        .map(|dir| std::fs::read(dir.join(file)).unwrap_or_default())
-        .unwrap_or_default();
-    let modified = content.map(String::into_bytes).unwrap_or(disk);
-    let old_text = String::from_utf8_lossy(&head)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    let new_text = String::from_utf8_lossy(&modified)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+fn text_diff_lines(old_text: &str, new_text: &str) -> Vec<(char, Option<u32>, String)> {
+    let old_text = old_text.replace("\r\n", "\n").replace('\r', "\n");
+    let new_text = new_text.replace("\r\n", "\n").replace('\r', "\n");
     let diff = TextDiff::from_lines(&old_text, &new_text);
     let mut result = Vec::new();
     let mut new_line = 1u32;
@@ -222,7 +221,96 @@ fn editor_diff_lines(
             new_line += 1;
         }
     }
-    Ok(result)
+    result
+}
+
+fn text_diff_result(lines: &[(char, Option<u32>, String)]) -> TextDiffResult {
+    let mut changes = Vec::new();
+    let mut regions = Vec::new();
+    let mut last_context_line = None;
+    let mut index = 0;
+
+    while index < lines.len() {
+        if lines[index].0 == ' ' {
+            last_context_line = lines[index].1;
+            index += 1;
+            continue;
+        }
+
+        let mut rows = Vec::new();
+        let mut added_lines = Vec::new();
+        let mut deleted_count = 0;
+        while index < lines.len() && lines[index].0 != ' ' {
+            let (kind, line, text) = &lines[index];
+            rows.push(DiffRow {
+                kind: *kind,
+                text: text.clone(),
+            });
+            match kind {
+                '-' => deleted_count += 1,
+                '+' => {
+                    if let Some(line) = line {
+                        added_lines.push(*line);
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+
+        let (start_line, end_line, anchor) = if added_lines.is_empty() {
+            let boundary = last_context_line.unwrap_or(1);
+            changes.push(InlineChange {
+                line: boundary,
+                kind: 'D',
+            });
+            (boundary, boundary, boundary)
+        } else {
+            for (added_index, line) in added_lines.iter().copied().enumerate() {
+                changes.push(InlineChange {
+                    line,
+                    kind: if added_index < deleted_count {
+                        'M'
+                    } else {
+                        'A'
+                    },
+                });
+            }
+            let start_line = *added_lines.iter().min().unwrap_or(&1);
+            let end_line = *added_lines.iter().max().unwrap_or(&start_line);
+            (start_line, end_line, end_line)
+        };
+
+        regions.push(TextDiffRegion {
+            rows,
+            anchor,
+            start_line,
+            end_line,
+        });
+    }
+
+    TextDiffResult { changes, regions }
+}
+
+/// 生成编辑器行差异: 始终比较文件当前内容与 HEAD 历史内容。
+/// 使用 `similar` 的行级差异, 因此编辑器尚未落盘的内容也能参与比较。
+fn editor_diff_lines(
+    repo: &Repository,
+    file: &str,
+    content: Option<String>,
+) -> Result<Vec<(char, Option<u32>, String)>, String> {
+    let head = head_tree(repo)
+        .as_ref()
+        .and_then(|tree| tree_blob(repo, tree, file))
+        .unwrap_or_default();
+    let disk = repo
+        .workdir()
+        .map(|dir| std::fs::read(dir.join(file)).unwrap_or_default())
+        .unwrap_or_default();
+    let modified = content.map(String::into_bytes).unwrap_or(disk);
+    let old_text = String::from_utf8_lossy(&head);
+    let new_text = String::from_utf8_lossy(&modified);
+    Ok(text_diff_lines(&old_text, &new_text))
 }
 
 /// 统计每个文件的新增 / 删除行数
@@ -918,6 +1006,16 @@ pub async fn git_restore_all(path: String, commit_id: String) -> Result<(), Stri
     .await
 }
 
+/// 比较两份文本, 返回色块标记与可展开的差异区域。
+#[tauri::command]
+pub async fn text_diff(old_text: String, new_text: String) -> Result<TextDiffResult, String> {
+    blocking(move || {
+        let lines = text_diff_lines(&old_text, &new_text);
+        Ok(text_diff_result(&lines))
+    })
+    .await
+}
+
 /// 读取工作区文件相对索引的逐行变更 (供编辑器行内差异标记)
 ///
 /// 按 git diff 的"删除后紧邻新增"配对语义分类:
@@ -936,61 +1034,7 @@ pub async fn git_file_changes(
             return Ok(Vec::new());
         }
         let lines = editor_diff_lines(&repo, &file, content)?;
-
-        let mut changes = Vec::new();
-        let n = lines.len();
-        let mut i = 0;
-        while i < n {
-            match lines[i].0 {
-                // 上下文: 跳过
-                ' ' => i += 1,
-                // 新增 / 修改
-                '+' => {
-                    // 紧邻本 '+' 运行之前是否有 '-' 运行 (即替换), 及删除个数
-                    let mut minus = 0;
-                    let mut k = i;
-                    while k > 0 && lines[k - 1].0 == '-' {
-                        minus += 1;
-                        k -= 1;
-                    }
-                    let mut j = i;
-                    let mut idx = 0usize;
-                    while j < n && lines[j].0 == '+' {
-                        let kind = if idx < minus { 'M' } else { 'A' };
-                        if let Some(line) = lines[j].1 {
-                            changes.push(InlineChange { line, kind });
-                        }
-                        idx += 1;
-                        j += 1;
-                    }
-                    i = j;
-                }
-                // 删除
-                '-' => {
-                    let mut j = i;
-                    while j < n && lines[j].0 == '-' {
-                        j += 1;
-                    }
-                    // 若其后紧跟新增 (替换), 则不单独标记删除; 否则为纯删除块
-                    let replaced = j < n && lines[j].0 == '+';
-                    if !replaced {
-                        // 标记在删除块上方最后一行; 文件开头无前行则取 1
-                        let boundary = lines[..i]
-                            .iter()
-                            .rev()
-                            .find_map(|(_, nl, _)| *nl)
-                            .unwrap_or(1);
-                        changes.push(InlineChange {
-                            line: boundary,
-                            kind: 'D',
-                        });
-                    }
-                    i = j;
-                }
-                _ => i += 1,
-            }
-        }
-        Ok(changes)
+        Ok(text_diff_result(&lines).changes)
     })
     .await
 }
@@ -1012,100 +1056,112 @@ pub async fn git_file_region(
             return Ok(None);
         }
         let flat = editor_diff_lines(&repo, &file, content)?;
+        let result = text_diff_result(&flat);
 
-        // 按连续 "-/+" 运行切分为差异块 (上下文行分隔)
-        struct Block {
-            min_new: u32,
-            max_new: u32,
-            anchor: u32,
-            rows: Vec<DiffRow>,
-        }
-        let mut blocks: Vec<Block> = Vec::new();
-        let mut last_ctx_new: Option<u32> = None;
-        let mut i = 0;
-        let n = flat.len();
-        while i < n {
-            let (origin, nl, _) = &flat[i];
-            if *origin == ' ' {
-                if let Some(x) = *nl {
-                    last_ctx_new = Some(x);
-                }
-                i += 1;
-                continue;
-            }
-            // 一段连续变更运行
-            let mut rows: Vec<DiffRow> = Vec::new();
-            let mut min_new: Option<u32> = None;
-            let mut max_new: Option<u32> = None;
-            let mut has_add = false;
-            while i < n && flat[i].0 != ' ' {
-                let (o, ln, text) = &flat[i];
-                rows.push(DiffRow {
-                    kind: *o,
-                    text: text.clone(),
-                });
-                if *o == '+' {
-                    has_add = true;
-                    if let Some(x) = *ln {
-                        min_new = Some(min_new.map_or(x, |m| m.min(x)));
-                        max_new = Some(max_new.map_or(x, |m| m.max(x)));
-                    }
-                }
-                i += 1;
-            }
-            if has_add {
-                let min_new = min_new.unwrap_or(1);
-                let max_new = max_new.unwrap_or(min_new);
-                blocks.push(Block {
-                    min_new,
-                    max_new,
-                    anchor: max_new,
-                    rows,
-                });
-            } else {
-                // 纯删除块: 标记落在其上方边界行
-                let boundary = last_ctx_new.unwrap_or(1);
-                blocks.push(Block {
-                    min_new: boundary,
-                    max_new: boundary,
-                    anchor: boundary,
-                    rows,
-                });
-            }
-        }
-
-        // 取新侧行号区间距离 `line` 最近的块
-        let mut best: Option<(i64, InlineRegion)> = None;
-        for block in blocks {
-            let dist = if line < block.min_new {
-                (block.min_new - line) as i64
-            } else if line > block.max_new {
-                (line - block.max_new) as i64
-            } else {
-                0
-            };
-            let region = InlineRegion {
-                rows: block.rows,
-                anchor: block.anchor,
-            };
-            if best.as_ref().is_none_or(|(d, _)| dist < *d) {
-                best = Some((dist, region));
-            }
-        }
-        Ok(best.map(|(_, region)| region))
+        // 取新侧行号区间距离 `line` 最近的块。
+        Ok(result
+            .regions
+            .into_iter()
+            .enumerate()
+            .min_by_key(|(index, region)| {
+                let distance = if line < region.start_line {
+                    region.start_line - line
+                } else {
+                    line.saturating_sub(region.end_line)
+                };
+                (distance, *index)
+            })
+            .map(|(_, region)| InlineRegion {
+                rows: region.rows,
+                anchor: region.anchor,
+            }))
     })
     .await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{git_local_branches, git_switch_branch, is_git_tracked};
+    use super::{
+        git_local_branches, git_switch_branch, is_git_tracked, text_diff_lines, text_diff_result,
+    };
     use git2::{Repository, Signature};
     use std::{
         fs,
         path::Path,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn text_diff_returns_gutter_marks_and_expansion_rows() {
+        let result = text_diff_result(&text_diff_lines(
+            "开头\n旧内容\n结尾\n",
+            "开头\n新内容\n结尾\n",
+        ));
+
+        assert_eq!(result.changes.len(), 1);
+        assert_eq!(result.changes[0].line, 2);
+        assert_eq!(result.changes[0].kind, 'M');
+        assert_eq!(result.regions.len(), 1);
+        assert_eq!(result.regions[0].anchor, 2);
+        assert_eq!(result.regions[0].start_line, 2);
+        assert_eq!(result.regions[0].end_line, 2);
+        assert_eq!(
+            result.regions[0]
+                .rows
+                .iter()
+                .map(|row| (row.kind, row.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![('-', "旧内容"), ('+', "新内容")]
+        );
+    }
+
+    #[test]
+    fn text_diff_marks_insertions_and_deletions_at_their_new_side_boundary() {
+        let inserted = text_diff_result(&text_diff_lines("a\nc\n", "a\nb\nc\n"));
+        assert_eq!(
+            inserted
+                .changes
+                .iter()
+                .map(|change| (change.line, change.kind))
+                .collect::<Vec<_>>(),
+            vec![(2, 'A')]
+        );
+        assert_eq!(inserted.regions[0].anchor, 2);
+
+        let deleted = text_diff_result(&text_diff_lines("a\nb\nc\n", "a\nc\n"));
+        assert_eq!(
+            deleted
+                .changes
+                .iter()
+                .map(|change| (change.line, change.kind))
+                .collect::<Vec<_>>(),
+            vec![(1, 'D')]
+        );
+        assert_eq!(deleted.regions[0].anchor, 1);
+    }
+
+    #[test]
+    fn text_diff_keeps_separated_changes_in_distinct_regions() {
+        let result = text_diff_result(&text_diff_lines("a\nb\nc\nd\ne\n", "a\nB\nc\nd\nE\n"));
+
+        assert_eq!(result.regions.len(), 2);
+        assert_eq!(
+            result
+                .regions
+                .iter()
+                .map(|region| (region.start_line, region.end_line))
+                .collect::<Vec<_>>(),
+            vec![(2, 2), (5, 5)]
+        );
+    }
+
+    #[test]
+    fn text_diff_normalizes_line_endings() {
+        let result = text_diff_result(&text_diff_lines("a\r\nb\r\n", "a\nB\n"));
+        assert_eq!(result.changes.len(), 1);
+        assert_eq!(result.changes[0].line, 2);
+        assert_eq!(result.changes[0].kind, 'M');
+    }
 
     #[test]
     fn ignores_untracked_files_but_accepts_files_in_the_index() {

@@ -18,6 +18,7 @@ import {
   isLivePreviewTargetExecuted,
   isStageSnapshotForLivePreviewMarker,
   sameLivePreviewMarker,
+  shouldSyncScene,
   type LivePreviewMarker,
 } from '../src/preview/live-preview';
 
@@ -45,6 +46,14 @@ describe('isLivePreviewTargetExecuted', () => {
 
   it('指针越过目标行说明引擎自己往下跑了', () => {
     expect(isLivePreviewTargetExecuted({ line: 5 }, 6)).toBe(false);
+  });
+});
+
+describe('shouldSyncScene', () => {
+  it('自动同步仅适用于场景文档', () => {
+    expect(shouldSyncScene(true, true)).toBe(true);
+    expect(shouldSyncScene(false, true)).toBe(false);
+    expect(shouldSyncScene(true, false)).toBe(false);
   });
 });
 

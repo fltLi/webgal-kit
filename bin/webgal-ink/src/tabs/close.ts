@@ -9,6 +9,7 @@
 import { requestConfirm } from '../confirm';
 import { disposeModel } from '../lsp/monaco';
 import { disposeNovelTab } from '../novel/registry';
+import { confirmIncompleteNovelClose } from '../novel/close-confirm';
 import { useAppStore } from '../state/store.svelte';
 import { WORKBENCH_TAB_ID, type WorkbenchTabItem } from './model';
 import { confirmClose } from '../unsaved';
@@ -45,8 +46,10 @@ export function requestCloseTab(tab: WorkbenchTabItem): void {
   }
 
   if (tab.kind === 'novel') {
-    disposeNovelTab(tab.id);
-    store.closeTab(tab.id);
+    confirmIncompleteNovelClose(() => {
+      disposeNovelTab(tab.id);
+      useAppStore.getState().closeTab(tab.id);
+    }, tab.id);
     return;
   }
 

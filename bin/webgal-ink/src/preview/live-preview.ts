@@ -54,6 +54,11 @@ export interface FastPreviewTimeoutPayload {
   targetSentenceId?: unknown;
 }
 
+/** 实时预览只由场景文档触发, 即使全局开关已启用也不执行普通文本。 */
+export function shouldSyncScene(isSceneDocument: boolean, autoSyncEnabled: boolean): boolean {
+  return isSceneDocument && autoSyncEnabled;
+}
+
 /**
  * 两个指示器是否**内容相同** (含都是 `null`)。
  *

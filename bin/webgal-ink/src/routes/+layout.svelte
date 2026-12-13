@@ -31,6 +31,7 @@
   import { openStartupProject, startSessionTracking } from '../project';
   import { actions, appStore } from '../state/store.svelte';
   import { requestClose, windowCloseAllowed } from '../unsaved';
+  import { hasIncompleteNovelTabs } from '../novel/close-confirm';
   import AppConfirmDialog from '../ui/AppConfirmDialog.svelte';
   import PathDragGhost from '../ui/PathDragGhost.svelte';
   import TitleBar from '../ui/TitleBar.svelte';
@@ -114,7 +115,7 @@
     void openStartupProject();
 
     /*
-     * 系统关闭按钮 (右上角的叉 / Alt+F4) 要先问未保存的更改。
+     * 系统关闭按钮 (右上角的叉 / Alt+F4) 要先问未保存更改与未完成的文本预处理。
      *
      * `windowCloseAllowed()` 由 `requestClose` 在用户确认后置位 —— 那次调用会自己关窗,
      * 这里再收到事件时直接放行, 不会二次询问。
@@ -122,7 +123,7 @@
     const win = getCurrentWindow();
     const unlisten = win.onCloseRequested((event) => {
       if (windowCloseAllowed()) return;
-      if (!appStore.documents.some((doc) => doc.dirty)) return; // 没有未保存内容, 允许默认关闭
+      if (!appStore.documents.some((doc) => doc.dirty) && !hasIncompleteNovelTabs()) return;
       event.preventDefault();
       requestClose();
     });

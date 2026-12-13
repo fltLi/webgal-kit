@@ -40,6 +40,7 @@
     TRIGGER_CHARACTERS,
   } from '../lsp/monaco';
   import { previewClient } from '../preview/client';
+  import { shouldSyncScene } from '../preview/live-preview';
   import type { OpenDocument } from '../state/store.svelte';
   import { actions, appStore } from '../state/store.svelte';
   import { watchValues } from '../state/watch.svelte';
@@ -190,8 +191,9 @@
       // 恢复该文档上次的光标位置 (切走再切回来不回到第一行)
       const stored = untrack(() => appStore.cursors[path]);
       if (stored) {
-        const line = Math.min(stored.line, model.getLineCount());
-        instance.setPosition({ lineNumber: line, column: stored.column });
+        const line = Math.min(Math.max(1, stored.line), model.getLineCount());
+        const column = Math.min(Math.max(1, stored.column), model.getLineMaxColumn(line));
+        instance.setPosition({ lineNumber: line, column });
         instance.revealLineInCenterIfOutsideViewport(line);
       }
 
@@ -377,10 +379,7 @@
       /** 点 git 色块 -> 展开/收起行内差异。 */
       const gutterClickSub = instance.onMouseDown((event) => {
         const target = event.target;
-        const decorations =
-          target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS ||
-          target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN;
-        if (!decorations) {
+        if (target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS) {
           /*
            * 点编辑区内容 (非差异区) 关闭内联差异: 只在**有展开的区域**时才拦 —— 否则每一次普通
            * 点击都要走一遍 `closest()`, 而 `gutterMargin` 那一栏在场景文件里几乎占了行号旁的
@@ -474,7 +473,13 @@
        * 不先保存的话引擎执行到的还是上一版内容。
        */
       function scheduleSync(): void {
-        if (!untrack(() => appStore.settings.autoSyncPreview)) return;
+        if (
+          !shouldSyncScene(
+            doc.isScene,
+            untrack(() => appStore.settings.autoSyncPreview)
+          )
+        )
+          return;
         if (syncTimer) clearTimeout(syncTimer);
         syncTimer = setTimeout(() => {
           const position = instance.getPosition();
@@ -527,6 +532,12 @@
         lastSyncLine = line;
         scheduleSync();
       });
+      const position = instance.getPosition();
+      if (position) {
+        const cursor = { line: position.lineNumber, column: position.column };
+        actions.setCursor({ path, ...cursor });
+        actions.rememberCursor(path, cursor);
+      }
 
       /** Ctrl+S 立即落盘 (磁盘冲突未裁决时改为把对话框摆出来 —— 直接写盘等于替用户选了"覆盖磁盘") */
       instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
@@ -684,7 +695,7 @@
           const rising = ready && !wasReady;
           wasReady = ready;
           if (!rising) return;
-          if (!appStore.settings.autoSyncPreview) return;
+          if (!shouldSyncScene(doc.isScene, appStore.settings.autoSyncPreview)) return;
           const position = instance.getPosition();
           if (position) void previewClient.syncScene(path, position.lineNumber);
         },
@@ -876,7 +887,7 @@
      * `previewReady` 时可点 (`isReplayAvailable`), 因此不必为"没连上"保留请求。
      */
     actions.clearPreviewReplay();
-    if (!appStore.settings.autoSyncPreview || !appStore.previewReady) return;
+    if (!shouldSyncScene(doc.isScene, appStore.settings.autoSyncPreview) || !appStore.previewReady) return;
     void previewClient.syncScene(path, replay.line, true);
   });
 
