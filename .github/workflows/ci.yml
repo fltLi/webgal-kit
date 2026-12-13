@@ -67,7 +67,7 @@ jobs:
       - name: Check stub build (no video export)
         run: cargo check --locked -p webgal-ink --no-default-features
 
-  # Ink 前端、novel-preprocess、宣传页与 Python 脚本共用根编排脚本, 一个 job 跑完。
+  # Ink 前端、novel-preprocess 与宣传页共用根编排脚本, 一个 job 跑完。
   web:
     name: Web
     runs-on: ubuntu-latest
@@ -78,13 +78,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.2"
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Python tools
-        run: python -m pip install black==26.5.1 pyright==1.1.414 types-requests==2.33.0.20261030
 
       - name: Install dependencies
         run: bun run install:all

@@ -2,7 +2,7 @@
 
 // 文档 Markdown 的 GFM 警告块 (GitHub Alert) 渲染:
 //
-// 后端 (webgal-language-service) 的文档由 `scripts/update-document.py` 从 VitePress 的
+// 后端 (webgal-language-service) 的文档由 `scripts/update-document.mjs` 从 VitePress 的
 // `::: warning` 容器转成 GitHub 风格的 `> [!WARNING]`。标准 Markdown 没有这种语法, marked
 // 只会把它当普通引用块, `[!WARNING]` 原样显示成一行文字 (没有标题, 也没有颜色)。
 //

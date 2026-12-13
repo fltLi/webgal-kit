@@ -582,7 +582,7 @@ export function setupMonaco(): void {
   // 注册一个读缓存的 tokenizer, 缓存内容由后端高亮结果转译而来 (见 code-block-highlight.ts)。
   codeBlockHighlight.install(monaco, LANGUAGE_ID);
 
-  // 文档警告块 (hover / 补全项文档里的 `> [!WARNING]` 等): 后端文档由 `scripts/update-document.py`
+  // 文档警告块 (hover / 补全项文档里的 `> [!WARNING]` 等): 后端文档由 `scripts/update-document.mjs`
   // 从 VitePress 的 `::: warning` 容器转成 GitHub Alert 语法, 但 marked 本身不认识它, 只会当
   // 普通引用块。这里把 `marked-alert` 扩展注册到 Monaco 渲染文档用的 marked 实例上
   // (见 doc-alert.ts; npm 上的 `marked` 不是同一个实例)。

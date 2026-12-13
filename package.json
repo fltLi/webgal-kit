@@ -5,22 +5,19 @@
   "scripts": {
     "install:all": "cd bin/webgal-ink && bun install && cd ../../packages/webgal-novel-preprocess && bun install && cd ../../website && bun install",
 
-    "format": "bun run format:ts && bun run format:web && bun run format:py",
+    "format": "bun run format:ts && bun run format:web",
     "format:ts": "bun run --cwd bin/webgal-ink format && bun run --cwd packages/webgal-novel-preprocess format",
     "format:web": "bun run --cwd website format",
-    "format:py": "python -m black scripts crates/webgal-language-service/scripts",
-    "format-check": "bun run format-check:ts && bun run format-check:web && bun run format-check:py",
+    "format-check": "bun run format-check:ts && bun run format-check:web",
     "format-check:ts": "bun run --cwd bin/webgal-ink format-check && bun run --cwd packages/webgal-novel-preprocess format-check",
     "format-check:web": "bun run --cwd website format-check",
-    "format-check:py": "python -m black --check --diff scripts crates/webgal-language-service/scripts",
 
     "lint": "bun run lint:ts && bun run lint:web",
     "lint:ts": "bun run --cwd bin/webgal-ink lint && bun run --cwd packages/webgal-novel-preprocess lint",
     "lint:web": "bun run --cwd website lint",
-    "type-check": "bun run type-check:ts && bun run type-check:web && bun run type-check:py",
+    "type-check": "bun run type-check:ts && bun run type-check:web",
     "type-check:ts": "bun run --cwd bin/webgal-ink type-check && bun run --cwd packages/webgal-novel-preprocess type-check",
     "type-check:web": "bun run --cwd website type-check",
-    "type-check:py": "python -m pyright",
     "test": "bun run --cwd bin/webgal-ink test && bun run --cwd packages/webgal-novel-preprocess test && bun run --cwd website test",
 
     "check": "bun run format-check && bun run lint && bun run type-check && bun run test",
