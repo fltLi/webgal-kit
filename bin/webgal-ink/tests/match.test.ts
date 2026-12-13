@@ -174,7 +174,7 @@ describe('matchCharacter', () => {
 
   it('立绘引用优先于包含关系', () => {
     // 对话者里含有 anon 的名字, 但立绘明确指向 soyo
-    const dialogues = [say(0, '千早爱音的替身', '内容', 'soyo')];
+    const dialogues = [say(0, '千早爱音（画外）', '内容', 'soyo')];
     const result = matchCharacter(dialogues[0], context([anon, soyo], dialogues));
     expect(result).toEqual({ characterId: 'soyo', reason: 'figureId' });
   });

@@ -1548,10 +1548,111 @@ mod tests {
         Expression::from_str(source).unwrap()
     }
 
+    /// 覆盖主要语句类型与格式归一化的合成场景, 左右两侧逐行对照。
+    const ROUNDTRIP_ORIGINAL: &str = "\
+; # roundtrip sample
+; synthetic scene used by the formatter regression test
+; -------- scene/start.txt --------
+bgm:bgm/theme.flac -volume=60;
+changeBg:bg/room.png -transform={\"position\":{\"x\":200,\"y\":-200},\"scale\":{\"x\":1.2,\"y\":1.2},\"brightness\":0.64,\"bloom\":1,\"bloomBrightness\":0.85,\"bloomBlur\":2} -next;
+changeFigure:figure/alice/model.json -right -id=alice -transform={\"position\":{\"x\":-150,\"y\":20},\"scale\":{\"x\":1.1,\"y\":1.1},\"blur\":1,\"brightness\":0.8,\"bloom\":0.5,\"bevel\":0.556,\"bevelThickness\":11,\"bevelRotation\":30} -motion=smile -expression=happy -next;
+Alice:欢迎来到示例场景。|这里只有合成文本。 -figureId=alice;
+:窗外的雨声渐渐停了。;
+wait:600;
+changeFigure:figure/bob/model.json -left -id=bob -motion=sad -next;
+Bob:这只是格式化测试。 -vocal=vocal/bob/001.wav -figureId=bob;
+:;
+setTransform:{\"position\":{\"x\":0},\"bloom\":1} -target=alice -duration=300 -next;
+wait:200; 行尾注释
+pixiPerform:rain;
+intro:示例标题|副标题 -fontSize=medium -backgroundColor=rgba(0, 0, 0, 1) -fontColor=rgba(255, 255, 255, 1) -animation=fadeIn -delayTime=1600 -hold;
+callScene:scene/chapter_01.txt -writeReturnTo=result -hp=100;
+:;
+playVideo:video/opening.mp4 -skipOff;
+playEffect:vocal/alice/002.wav -id=alice -volume=80;
+setAnimation:shake -target=alice -parallel -next;
+setComplexAnimation:softOff -target=bg-main -duration=500 -next;
+setTempAnimation:[{\"alpha\":0.5,\"duration\":0},{\"alpha\":1,\"duration\":200}] -target=bg-main -next;
+setTransition: -target=bg-main -enter=enter -exit=exit;
+pixiInit:;
+miniAvatar:figure/alice/avatar.png;
+setTextbox:on;
+filmMode:on;
+label:loop;
+choose:继续:scene/chapter_02.txt|结束:scene/end.txt -defaultChoice=1;
+jumpLabel:loop -when=score<3;
+setVar:score=0;
+setVar:score=score+1 -global;
+setVar:score=score-1 -local;
+showVars;
+unlockCg:cg/01.png -name=第一张 CG -series=画廊;
+unlockBgm:bgm/theme.flac -name=主题曲 -series=原声;
+getUserInput:player_name -title=你的名字 -buttonText=确定 -defaultValue=Bob;
+applyStyle:TextBox_main->TextBox_main_alt,Choose_item->Choose_item_alt;
+return:true -when=result;
+changeScene:scene/ending.txt;
+;
+; -------- scene/ending.txt --------
+:
+:结束。;
+;
+";
+
+    /// 对应的格式化输出, 归一化规则见各语句的 `Display` 实现。
+    const ROUNDTRIP_EXPECTED: &str = "\
+; # roundtrip sample
+; synthetic scene used by the formatter regression test
+; -------- scene/start.txt --------
+bgm:bgm/theme.flac -volume=60;
+changeBg:bg/room.png -transform={\"position\":{\"x\":200,\"y\":-200},\"scale\":{\"x\":1.2,\"y\":1.2},\"brightness\":0.64,\"bloom\":1.0,\"bloomBrightness\":0.85,\"bloomBlur\":2} -next;
+changeFigure:figure/alice/model.json -right -id=alice -motion=smile -expression=happy -transform={\"position\":{\"x\":-150,\"y\":20},\"scale\":{\"x\":1.1,\"y\":1.1},\"blur\":1,\"brightness\":0.8,\"bloom\":0.5,\"bevel\":0.556,\"bevelThickness\":11,\"bevelRotation\":30.0} -next;
+Alice:欢迎来到示例场景。|这里只有合成文本。 -figureId=alice;
+:窗外的雨声渐渐停了。;
+wait:600;
+changeFigure:figure/bob/model.json -left -id=bob -motion=sad -next;
+Bob:这只是格式化测试。 -vocal/bob/001.wav -figureId=bob;
+:;
+setTransform:{\"position\":{\"x\":0},\"bloom\":1.0} -target=alice -duration=300 -next;
+wait:200; 行尾注释
+pixiPerform:rain;
+intro:示例标题|副标题 -fontSize=medium -fontColor=rgba(255, 255, 255, 1) -backgroundColor=rgba(0, 0, 0, 1) -delayTime=1600 -hold;
+callScene:scene/chapter_01.txt -hp=100 -writeReturnTo=result;
+:;
+playVideo:video/opening.mp4 -skipOff;
+playEffect:vocal/alice/002.wav -id=alice -volume=80;
+setAnimation:shake -target=alice -parallel -next;
+setComplexAnimation:softOff -target=bg-main -duration=500 -next;
+setTempAnimation:[{\"duration\":0,\"alpha\":0.5},{\"duration\":200,\"alpha\":1.0}] -target=bg-main -next;
+setTransition: -target=bg-main -enter=enter -exit=exit;
+pixiInit;
+miniAvatar:figure/alice/avatar.png;
+setTextbox:show;
+filmMode:enable;
+label:loop;
+choose:继续:scene/chapter_02.txt|结束:scene/end.txt -defaultChoice=1;
+jumpLabel:loop -when=score<3;
+setVar:score=0;
+setVar:score=score+1 -global;
+setVar:score=score-1 -local;
+showVars;
+unlockCg:cg/01.png -name=第一张 CG -series=画廊;
+unlockBgm:bgm/theme.flac -name=主题曲 -series=原声;
+getUserInput:player_name -title=你的名字 -buttonText=确定 -defaultValue=Bob;
+applyStyle:TextBox_main->TextBox_main_alt,Choose_item->Choose_item_alt;
+return:true -when=result;
+changeScene:scene/ending.txt;
+;
+; -------- scene/ending.txt --------
+:;
+:结束。;
+;
+";
+
     #[test]
     fn roundtrip() {
-        let original = include_str!("../../tests/fixtures/scene/roundtrip-original.txt");
-        let expected = include_str!("../../tests/fixtures/scene/roundtrip-expected.txt");
+        let (original, expected) = (ROUNDTRIP_ORIGINAL, ROUNDTRIP_EXPECTED);
+        // 两侧行数必须一致: `zip` 在长度不等时会静默截断, 少比较末尾几行也不会报错。
+        assert_eq!(original.lines().count(), expected.lines().count());
         for (i, (original, expected)) in original.lines().zip(expected.lines()).enumerate() {
             let sentence = Sentence::from_str(original)
                 .ok()
