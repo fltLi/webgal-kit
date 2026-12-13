@@ -22,16 +22,15 @@ export interface EngineManifestInfo {
 /**
  * 解析引擎自述文件。
  *
- * 版本优先取 `webgalVersion` (WebGAL 运行时版本, 构建脚本与 `version` 同步写入),
- * 没有时退回 `version` —— 自建引擎的 `package.json` 只有后者。缺省的字段留空,
- * 由调用方决定退回目录名还是显示"未知版本"。
+ * 版本只取 `version`; `webgalVersion` 是引擎兼容的 WebGAL 运行时版本, 不能用于区分引擎发行版本。
+ * 缺省的字段留空, 由调用方决定退回目录名还是显示"未知版本"。
  */
 export function parseEngineManifest(raw: unknown): EngineManifestInfo {
   if (!raw || typeof raw !== 'object') return {};
   const record = raw as Record<string, unknown>;
   return {
     name: nonEmptyString(record.name),
-    version: nonEmptyString(record.webgalVersion) ?? nonEmptyString(record.version),
+    version: nonEmptyString(record.version),
     manifestId: nonEmptyString(record.id),
     icon: nonEmptyString(record.icon),
   };
@@ -59,7 +58,7 @@ export function makeEngineEntry(path: string, info?: EngineManifestInfo, id?: st
 
 /** 下拉框与列表里的显示名。 */
 export function engineLabel(engine: EngineEntry): string {
-  return engine.version ? `${engine.name} ${engine.version}` : engine.name;
+  return engine.version ? `${engine.name} (${engine.version})` : engine.name;
 }
 
 /** 按 id 找引擎。 */

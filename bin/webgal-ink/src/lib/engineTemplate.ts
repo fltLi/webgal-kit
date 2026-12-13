@@ -3,6 +3,7 @@
 // 模板的校验与路径解析 (引用式存储, 不复制文件)。
 
 import { fs } from './fs';
+import { joinPath } from './paths';
 import type { Settings, TemplateEntry } from './settings';
 import { findBinding, type ProjectBinding } from './bindings';
 
@@ -38,6 +39,11 @@ function baseName(path: string): string {
   );
 }
 
+/** 项目模板层目录 (`game/template`)。 */
+export function projectTemplateDirectory(projectPath: string): string {
+  return joinPath(projectPath, 'game', 'template');
+}
+
 /** 校验模板目录: 兼容 template.json 清单与结构回退。 */
 export async function validateTemplate(path: string): Promise<TemplateValidation> {
   try {
@@ -70,7 +76,7 @@ export async function resolveProjectTemplate(
   settings: Settings,
   projectPath: string
 ): Promise<ProjectTemplateResolution> {
-  const manifestPath = `${projectPath.replace(/[\\/]+$/, '')}\\game\\template\\template.json`;
+  const manifestPath = joinPath(projectTemplateDirectory(projectPath), 'template.json');
   const manifestExists = (await fs.exists(manifestPath)).exists;
   if (!manifestExists) return { builtin: true, template: null, unknownName: null };
 

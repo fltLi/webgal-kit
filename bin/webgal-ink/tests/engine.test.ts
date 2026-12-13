@@ -14,20 +14,26 @@ const engines: EngineEntry[] = [
 ];
 
 describe('parseEngineManifest', () => {
-  it('读取 webgal-engine.json 的名称与运行时版本', () => {
+  it('读取 webgal-engine.json 的引擎版本, 不使用 WebGAL 运行时版本', () => {
     expect(
-      parseEngineManifest({ id: 'open-webgal.webgal', name: 'WebGAL', version: '4.6.4', webgalVersion: '4.6.4' })
+      parseEngineManifest({
+        id: 'webgal-mygo.mygo',
+        name: 'WebGAL MyGO',
+        version: '3.2.1-lipfix1',
+        webgalVersion: '4.6.4',
+      })
     ).toEqual({
-      name: 'WebGAL',
-      version: '4.6.4',
-      manifestId: 'open-webgal.webgal',
+      name: 'WebGAL MyGO',
+      version: '3.2.1-lipfix1',
+      manifestId: 'webgal-mygo.mygo',
       icon: undefined,
     });
   });
 
-  it('优先使用 webgalVersion, 没有时退回 version (package.json)', () => {
+  it('只从 version 字段读取版本', () => {
     expect(parseEngineManifest({ name: 'webgal-engine', version: '4.5.0' }).version).toBe('4.5.0');
-    expect(parseEngineManifest({ version: '1.0.0', webgalVersion: '4.6.0' }).version).toBe('4.6.0');
+    expect(parseEngineManifest({ version: '3.2.1', webgalVersion: '4.6.0' }).version).toBe('3.2.1');
+    expect(parseEngineManifest({ webgalVersion: '4.6.0' }).version).toBeUndefined();
   });
 
   it('不是对象或字段为空时给出空信息', () => {
@@ -49,8 +55,8 @@ describe('makeEngineEntry / engineLabel / findEngine', () => {
     expect(fallback.version).toBeUndefined();
   });
 
-  it('显示名带上版本', () => {
-    expect(engineLabel(engines[0])).toBe('WebGAL 4.6.4');
+  it('显示名后用括号标出版本, 让同名引擎可区分', () => {
+    expect(engines.map(engineLabel)).toEqual(['WebGAL (4.6.4)', 'WebGAL (4.5.0)']);
     expect(engineLabel({ id: 'eng-3', name: '自建引擎', path: 'C:\\e' })).toBe('自建引擎');
   });
 

@@ -16,9 +16,9 @@ import { refreshGitStatus, stopGitWatcher } from './git/status';
 import { fs } from './lib/fs';
 import { resolveProjectEngine, resolveProjectEnginePath } from './lib/engine';
 import { validateEngine } from './lib/engineDir';
-import { createId, validateTemplate } from './lib/engineTemplate';
+import { createId, projectTemplateDirectory, validateTemplate } from './lib/engineTemplate';
 import { gameConfigSummary, setGameConfigValues } from './lib/gameConfig';
-import { baseName, joinPath } from './lib/paths';
+import { baseName, joinPath, samePath } from './lib/paths';
 import { recentMetaOf, upsertRecentProject } from './lib/recentProjects';
 import { activeRestoredTabId, collectLocalTabs, loadSession, saveSession, sessionFromTabs } from './lib/session';
 import { toUri } from './lib/uri';
@@ -305,7 +305,11 @@ export async function applyTemplateToProject(projectPath: string, templateId: st
   if (!template) throw new Error('模板不存在');
   const validation = await validateTemplate(template.path);
   if (!validation.valid) throw new Error(validation.error ?? '模板无效');
-  await copyDirectory(template.path, projectPath);
+  const destination = projectTemplateDirectory(projectPath);
+  if (!samePath(template.path, destination)) {
+    if ((await fs.exists(destination)).exists) await fs.remove(destination, true);
+    await copyDirectory(template.path, destination);
+  }
   /*
    * 只改模板: 引擎绑定必须**原样保留** —— 写成 `setProjectBinding(path, { templateId })` 会把
    * 整份绑定替换掉, 于是用户切一次模板, 项目用的引擎就悄悄回到"项目内置引擎"。
@@ -321,7 +325,8 @@ export async function switchTemplate(projectPath: string, templateId: string | n
   if (templateId) {
     await applyTemplateToProject(projectPath, templateId);
   } else {
-    await fs.remove(joinPath(projectPath, 'game', 'template'), true).catch(() => {});
+    const templateDirectory = projectTemplateDirectory(projectPath);
+    if ((await fs.exists(templateDirectory)).exists) await fs.remove(templateDirectory, true);
     useAppStore.getState().setProjectBinding(projectPath, { ...bindingOf(projectPath), templateId: undefined });
   }
   // 通知引擎重拉模板 (新版 V1 引擎支持时无需重启即可生效)
