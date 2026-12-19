@@ -26,7 +26,7 @@ pub struct Project {
     #[getset(get = "pub")]
     config: Config,
     #[getset(get = "pub")]
-    resource: Resource,
+    resource: ResourceTable,
     #[getset(get = "pub")]
     ident: IdentTable,
     #[getset(get = "pub")]
@@ -37,7 +37,7 @@ impl Project {
     pub fn new(config: impl Into<Config>) -> Self {
         Self {
             config: config.into(),
-            resource: Resource::new(),
+            resource: ResourceTable::new(),
             ident: IdentTable::new(),
             variable: VariableTable::default(),
         }
@@ -55,89 +55,73 @@ impl Project {
     where
         F: FnOnce() -> anyhow::Result<String>,
     {
-        let path = try_canonicalize(path)?;
-        let info = ResourceInfo::from_path(&path);
-
-        if !info.is_relevant_file() {
-            return Ok(());
+        if let Some(resource) = Resource::new(path, f)? {
+            self.insert_resource(resource)?;
         }
+        Ok(())
+    }
 
+    /// 插入 / 修改已解析的项目资源
+    ///
+    /// # Behavior
+    /// * `resource` 必须由 [`Resource::new`] 成功解析得到, 路径已规范化且相对于对应资源目录.
+    /// * 不校验手动构造的资源与其路径是否匹配.
+    pub fn insert_resource(&mut self, resource: Resource) -> Result<()> {
+        let kind = resource.kind();
+        let path = resource.path().to_string();
+        let full_path = resource.full_path();
         let make_error = |detail| Error {
-            path: path.clone(),
-            kind: info.kind,
+            path: full_path.clone(),
+            kind,
             detail,
         };
-        let ResourceInfo { kind, path, .. } = info;
 
-        match kind {
-            ResourceKind::Config => {
-                let content = f().map_err(ErrorKind::Content).map_err(make_error)?;
-                self.config = Config::from_str(&content);
-            }
+        match resource {
+            Resource::Config(config) => self.config = config,
+            Resource::Scene(_, scene) => {
+                let entry = try_entry_of(&path, &mut self.resource.scene).map_err(make_error)?;
 
-            ResourceKind::Scene => {
-                // 定位场景
-                let entry = try_entry_of(path, &mut self.resource.scene).map_err(make_error)?;
-
-                // 解析场景
-                let content = f().map_err(ErrorKind::Content).map_err(make_error)?;
-                let scene = Scene::from_str(content);
-
-                // 检查更新
-                let mut rebuild_variables = true;
-                if let Entry::Occupied(o) = &entry {
+                let rebuild_variables = if let Entry::Occupied(o) = &entry {
                     let old_scene = o
                         .get()
                         .as_item()
                         .expect("场景条目已在 [`try_entry_of`] 校验");
 
-                    let (_, is_scene_variables_changed) = rayon::join(
+                    let (_, changed) = rayon::join(
                         || self.ident.remove_scene(old_scene),
                         || is_scene_variables_changed(old_scene, &scene),
                     );
-                    rebuild_variables = is_scene_variables_changed;
-                }
+                    changed
+                } else {
+                    true
+                };
 
-                // 更新符号
                 self.ident.insert_scene(&scene);
-                // 插入场景
                 entry.insert_entry(Node::Item(scene));
 
-                // 重建变量表
                 if rebuild_variables {
                     self.rebuild_variables();
                 }
             }
 
-            ResourceKind::Animation => {
-                if path != "animationTable.json" {
-                    self.resource
-                        .insert_animation(path, f)
-                        .map_err(make_error)?;
-                }
+            Resource::Animation(_, animation) => {
+                try_insert(&path, animation, &mut self.resource.animation).map_err(make_error)?;
             }
-
-            ResourceKind::Background => {
-                try_insert(path, (), &mut self.resource.background).map_err(make_error)?;
+            Resource::Background(_) => {
+                try_insert(&path, (), &mut self.resource.background).map_err(make_error)?;
             }
-
-            ResourceKind::Figure => {
-                self.resource.insert_figure(path, f).map_err(make_error)?;
+            Resource::Figure(_, figure) => {
+                try_insert(&path, figure, &mut self.resource.figure).map_err(make_error)?;
             }
-
-            ResourceKind::Bgm => {
-                try_insert(path, (), &mut self.resource.bgm).map_err(make_error)?;
+            Resource::Bgm(_) => {
+                try_insert(&path, (), &mut self.resource.bgm).map_err(make_error)?;
             }
-
-            ResourceKind::Vocal => {
-                try_insert(path, (), &mut self.resource.vocal).map_err(make_error)?;
+            Resource::Vocal(_) => {
+                try_insert(&path, (), &mut self.resource.vocal).map_err(make_error)?;
             }
-
-            ResourceKind::Video => {
-                try_insert(path, (), &mut self.resource.video).map_err(make_error)?;
+            Resource::Video(_) => {
+                try_insert(&path, (), &mut self.resource.video).map_err(make_error)?;
             }
-
-            ResourceKind::Other => {}
         }
 
         Ok(())
@@ -276,5 +260,44 @@ fn try_remove<T>(path: &str, folder: &mut Folder<T>) -> result::Result<T, ErrorK
             .remove()
             .into_item()
             .ok_or(ErrorKind::InvalidPath(PathError::IsFolder)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // This module is generated by AI.
+
+    use super::*;
+
+    #[test]
+    fn insert_resource_uses_resource_relative_path_and_rebuilds_variables() {
+        let mut project = Project::new(Config::default());
+        let resource = Resource::new("scene/start.txt", || Ok("setVar:count=1;".to_string()))
+            .unwrap()
+            .unwrap();
+
+        project.insert_resource(resource).unwrap();
+
+        assert!(project.resource.scene.contains("start.txt"));
+        assert!(project.variable.contains_key("count"));
+    }
+
+    #[test]
+    fn insert_keeps_non_content_resource_kinds_in_their_tables() {
+        let mut project = Project::new(Config::default());
+
+        for path in [
+            "background/bg.png",
+            "bgm/theme.mp3",
+            "vocal/voice.wav",
+            "video/movie.mp4",
+        ] {
+            project.insert(path, || unreachable!()).unwrap();
+        }
+
+        assert!(project.resource.background.contains("bg.png"));
+        assert!(project.resource.bgm.contains("theme.mp3"));
+        assert!(project.resource.vocal.contains("voice.wav"));
+        assert!(project.resource.video.contains("movie.mp4"));
     }
 }
