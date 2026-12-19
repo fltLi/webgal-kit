@@ -18,6 +18,9 @@ export type DiagnosticsView = 'modal' | 'dock';
 /** Git 差异选项卡的呈现方式。 */
 export type GitDiffView = 'inline' | 'sideBySide';
 
+/** LSP 文件访问: 通过客户端协议访问或由后端直接访问本地磁盘。 */
+export type LspFileSystemMode = 'protocol' | 'local';
+
 /** 已添加的 WebGAL 模板 (引用式: 记录磁盘路径, 不复制)。 */
 export interface TemplateEntry {
   id: string;
@@ -97,6 +100,8 @@ export interface Settings {
   diagnosticsView: DiagnosticsView;
   /** Git 差异选项卡内联或并排显示 */
   gitDiffView: GitDiffView;
+  /** 语言服务文件访问方式 */
+  lspFileSystem: LspFileSystemMode;
   /** 视频导出的上次参数。 */
   videoExport: VideoExportPreferences;
 }
@@ -125,6 +130,7 @@ export const defaultSettings: Settings = {
   editorMinimap: false,
   diagnosticsView: 'dock',
   gitDiffView: 'sideBySide',
+  lspFileSystem: 'local',
   videoExport: {
     resolution: '1080',
     fps: '30',
@@ -182,6 +188,7 @@ export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Sett
     // 枚举值要显式校验: 老数据里没有这个字段时上面的展开会原样带进来任意字符串
     diagnosticsView: raw.diagnosticsView === 'modal' ? 'modal' : 'dock',
     gitDiffView: raw.gitDiffView === 'inline' ? 'inline' : 'sideBySide',
+    lspFileSystem: raw.lspFileSystem === 'protocol' ? 'protocol' : 'local',
     engines: engines.length === 0 && legacyPath ? [legacyEngineEntry(legacyPath)] : engines,
     recentProjects: normalizeRecentProjects(raw.recentProjects),
     templates: Array.isArray(raw.templates) ? raw.templates.filter(isTemplateEntry) : [],

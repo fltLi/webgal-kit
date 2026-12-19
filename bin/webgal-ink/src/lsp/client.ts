@@ -5,15 +5,15 @@
 // 与后端 (`src-tauri/src/service/lsp.rs`) 的契约:
 // * 服务端 -> 客户端使用二进制帧 (ArrayBuffer/Blob), 需解码为文本;
 // * 文本同步为 FULL 模式: 每次 didChange 发送完整文档;
-// * 必须实现 `workspace/fs/stat`, `workspace/fs/readDirectory` 和
-//   `workspace/fs/readFile` 三个反向请求 (服务端依赖它们扫描项目);
+// * `protocol` 文件系统模式下实现 `workspace/fs/stat`, `workspace/fs/readDirectory` 和
+//   `workspace/fs/readFile` 三个反向请求;
 // * 接受 `client/registerCapability` (服务端在 initialized 时注册文件监控)。
 
-import { invoke } from '@tauri-apps/api/core';
-
+import { setLspFileSystem, startLspServer } from '../commands/server';
 import { fs } from '../lib/fs';
 import { fromUri, toUri } from '../lib/uri';
 import { previewClient } from '../preview/client';
+import type { LspFileSystemMode } from '../lib/settings';
 import { useAppStore } from '../state/store.svelte';
 import { lspLanguageIdForPath } from './language';
 import { startWatching, stopWatching } from './watch';
@@ -158,6 +158,7 @@ export class LspClient {
   private requestHandlers = new Map<string, RequestHandler>();
   private diagnosticsListeners = new Set<(uri: string, diags: LspDiagnostic[]) => void>();
   private started = false;
+  private port: number | null = null;
   private initialized = false;
   /**
    * 握手 (initialize 往返 + initialized 通知) 是否已完成 —— 服务端在那之前不会处理任何请求
@@ -458,7 +459,13 @@ export class LspClient {
 
     let port: number;
     try {
-      port = await invoke<number>('start_server');
+      const requestedFileSystem = store.settings.lspFileSystem;
+      port = await startLspServer(requestedFileSystem);
+      this.port = port;
+      const currentFileSystem = useAppStore.getState().settings.lspFileSystem;
+      if (currentFileSystem !== requestedFileSystem) {
+        await setLspFileSystem(currentFileSystem);
+      }
     } catch (e) {
       store.setLspStatus('error', String(e));
       // 连接根本没起来: 缓冲里的请求必须当场结算, 否则调用方永远等不到结果 (它们原本
@@ -470,6 +477,24 @@ export class LspClient {
     }
 
     await this.connect(port);
+  }
+
+  async setFileSystemMode(fileSystem: LspFileSystemMode): Promise<void> {
+    const store = useAppStore.getState();
+    if (store.settings.lspFileSystem === fileSystem) return;
+
+    if (this.port !== null) await setLspFileSystem(fileSystem);
+    useAppStore.getState().updateSettings({ lspFileSystem: fileSystem });
+
+    const socket = this.socket;
+    if (
+      this.port !== null &&
+      socket &&
+      socket.readyState !== WebSocket.CLOSED &&
+      socket.readyState !== WebSocket.CLOSING
+    ) {
+      socket.close(1000, 'LSP file system changed');
+    }
   }
 
   private connect(port: number): Promise<void> {
@@ -510,6 +535,8 @@ export class LspClient {
               const pending = this.pendingFolders;
               this.pendingFolders = null;
               this.changeWorkspaceFolders(pending.added, pending.removed);
+            } else if (this.watcherRoots.length > 0) {
+              this.sendWorkspaceFolders(this.watcherRoots, []);
             }
             this.flushOutbox();
             useAppStore.getState().setLspStatus('ready');

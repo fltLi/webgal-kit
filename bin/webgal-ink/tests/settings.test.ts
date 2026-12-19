@@ -81,6 +81,13 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ gitDiffView: 'invalid' as never }).gitDiffView).toBe('sideBySide');
   });
 
+  it('语言服务文件系统仅接受协议或本地模式', () => {
+    expect(normalizeSettings({}).lspFileSystem).toBe('local');
+    expect(normalizeSettings({ lspFileSystem: 'local' }).lspFileSystem).toBe('local');
+    expect(normalizeSettings({ lspFileSystem: 'protocol' }).lspFileSystem).toBe('protocol');
+    expect(normalizeSettings({ lspFileSystem: 'invalid' as never }).lspFileSystem).toBe('local');
+  });
+
   it('视频导出参数会保存并在老数据上回落到默认值', () => {
     expect(normalizeSettings({}).videoExport).toEqual(defaultSettings.videoExport);
     expect(normalizeSettings({}).videoExport.bgmVolume).toBe('25');

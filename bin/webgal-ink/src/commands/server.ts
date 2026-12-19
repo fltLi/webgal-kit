@@ -4,9 +4,16 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 
+import type { LspFileSystemMode } from '../lib/settings';
+
 /** 启动 LSP WebSocket 服务, 返回端口号。 */
-export function startLspServer(): Promise<number> {
-  return invoke<number>('start_server');
+export function startLspServer(fileSystem: LspFileSystemMode): Promise<number> {
+  return invoke<number>('start_server', { fileSystem });
+}
+
+/** 更新后端文件系统模式；调用方随后断开当前 LSP 连接以重建服务实例。 */
+export function setLspFileSystem(fileSystem: LspFileSystemMode): Promise<void> {
+  return invoke<void>('set_lsp_file_system', { fileSystem });
 }
 
 /** 启动预览 HTTP+WS 服务器, 返回 base URL (如 http://127.0.0.1:8899)。 */

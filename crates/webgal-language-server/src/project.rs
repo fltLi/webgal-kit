@@ -75,7 +75,12 @@ pub async fn load_project<F: FileSystem + Send + Sync + 'static>(
             let children = match Handle::current().block_on(fs.read_dir(&full_root)) {
                 Ok(v) => v,
                 Err(error) => {
-                    errors.push(anyhow!("遍历目录 `{full_root}` 出错: {error}"));
+                    let missing = Handle::current()
+                        .block_on(fs.exists(&full_root))
+                        .is_ok_and(|result| !result.exists);
+                    if !missing {
+                        errors.push(anyhow!("遍历目录 `{full_root}` 出错: {error}"));
+                    }
                     continue;
                 }
             };

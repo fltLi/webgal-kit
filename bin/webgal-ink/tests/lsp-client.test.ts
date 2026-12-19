@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 
 import { LspClient } from '../src/lsp/client';
+import { useAppStore } from '../src/state/store.svelte';
 
 /** 只实现客户端真正用到的那部分 WebSocket */
 class FakeSocket {
@@ -43,6 +44,11 @@ class FakeSocket {
   open(): void {
     this.readyState = FakeSocket.OPEN;
     this.onopen?.();
+  }
+
+  close(): void {
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
   }
 
   /** 服务端回一条消息 (LSP stdio 帧: Content-Length 头 + JSON 体) */
@@ -240,5 +246,27 @@ describe('LspClient 握手缓冲', () => {
     const reopened = reconnected.messages().filter((message) => message.method === 'textDocument/didOpen');
     expect(reopened).toHaveLength(1);
     expect((reopened[0].params as { textDocument: { text: string } }).textDocument.text).toBe('wait:2;');
+  });
+
+  it('切换文件系统后重连并重新发送当前工作区', async () => {
+    useAppStore.getState().updateSettings({ lspFileSystem: 'protocol' });
+    const client = new LspClient();
+    const socket = await connect(client);
+    client.changeWorkspaceFolders(['C:\\project'], []);
+
+    vi.useFakeTimers();
+    await client.setFileSystemMode('local');
+    expect(mocks.invoke).toHaveBeenCalledWith('set_lsp_file_system', { fileSystem: 'local' });
+    expect(socket.readyState).toBe(FakeSocket.CLOSED);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    const reconnected = FakeSocket.instances[1];
+    reconnected.open();
+    reconnected.reply({ jsonrpc: '2.0', id: reconnected.messages()[0].id, result: { capabilities: {} } });
+    await tick();
+
+    expect(reconnected.methods()).toContain('workspace/didChangeWorkspaceFolders');
+    expect(useAppStore.getState().settings.lspFileSystem).toBe('local');
   });
 });

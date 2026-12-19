@@ -11,7 +11,10 @@
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { onMount } from 'svelte';
 
+  import { requestAlert } from '../confirm';
   import { importCubismCore, videoExportStatus, type VideoExportStatus } from '../commands/videoExport';
+  import type { LspFileSystemMode } from '../lib/settings';
+  import { lspClient } from '../lsp/client';
   import type { IconName } from './icons';
   import { appStore, actions, type SettingsCategory } from '../state/store.svelte';
   import AppDialog from './AppDialog.svelte';
@@ -101,6 +104,11 @@
     { value: 'inline', label: '内联' },
   ];
 
+  const LSP_FILE_SYSTEM_OPTIONS = [
+    { value: 'protocol', label: '客户端协议' },
+    { value: 'local', label: '本地文件系统' },
+  ];
+
   function close() {
     actions.setSettingsOpen(false);
   }
@@ -117,16 +125,33 @@
    */
   let fontFamilyDraft = $state('');
   let fontSizeDraft = $state('');
+  let lspFileSystemSelection = $state<LspFileSystemMode>('local');
 
   $effect(() => {
     fontFamilyDraft = settings.editorFontFamily;
     fontSizeDraft = String(settings.editorFontSize);
+    lspFileSystemSelection = settings.lspFileSystem;
   });
 
   function applyFontSize() {
     const size = Number(fontSizeDraft);
     if (!Number.isFinite(size) || size < 8 || size > 32) return;
     patch({ editorFontSize: Math.round(size) });
+  }
+
+  async function changeLspFileSystem(fileSystem: typeof settings.lspFileSystem): Promise<void> {
+    if (appStore.documents.some((doc) => doc.dirty)) {
+      lspFileSystemSelection = settings.lspFileSystem;
+      requestAlert('无法切换文件访问方式', '请先保存所有未保存的文件，再切换。');
+      return;
+    }
+
+    try {
+      await lspClient.setFileSystemMode(fileSystem);
+    } catch (error) {
+      lspFileSystemSelection = settings.lspFileSystem;
+      requestAlert('切换文件访问方式失败', String(error));
+    }
   }
 </script>
 
@@ -203,6 +228,15 @@
                 options={GIT_DIFF_OPTIONS}
                 title="Git 差异选项卡内联还是并排显示"
                 onchange={(next) => patch({ gitDiffView: next as typeof settings.gitDiffView })}
+              />
+            </div>
+            <div class="settings-field">
+              <span class="settings-label">语言服务文件访问</span>
+              <Select
+                bind:value={lspFileSystemSelection}
+                options={LSP_FILE_SYSTEM_OPTIONS}
+                title="语言服务后端的文件访问方式"
+                onchange={(next) => void changeLspFileSystem(next as typeof settings.lspFileSystem)}
               />
             </div>
           </section>

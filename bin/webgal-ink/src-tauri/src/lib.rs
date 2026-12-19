@@ -63,6 +63,7 @@ pub fn run() {
             service::highlight::highlight_scene_all,
             service::highlight::highlight_scene,
             service::lsp::start_server,
+            service::lsp::set_lsp_file_system,
             service::preview::start_preview_server,
             service::preview::add_static_site,
             service::preview::set_preview_muted,

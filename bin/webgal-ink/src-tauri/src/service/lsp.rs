@@ -9,22 +9,46 @@
 //! WebSocket 通过社区实现 [`ws_stream_tungstenite`] 包装为字节流
 //! (AsyncRead + AsyncWrite), 直接 `Server::new(reader, writer, socket)` 启动。
 
+use std::sync::Arc;
+
 use async_tungstenite::accept_async;
+use serde::Deserialize;
 use tauri::State;
 use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 use tower_lsp::{LspService, Server};
-use webgal_language_server::server::BackendBuilder;
+use webgal_language_server::{project::FileSystemKind, server::BackendBuilder};
 use ws_stream_tungstenite::WsStream;
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileSystemMode {
+    Protocol,
+    #[default]
+    Local,
+}
+
+impl From<FileSystemMode> for FileSystemKind {
+    fn from(mode: FileSystemMode) -> Self {
+        match mode {
+            FileSystemMode::Protocol => Self::Protocol,
+            FileSystemMode::Local => Self::Local,
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct LspState {
     pub(crate) server_task: Mutex<Option<JoinHandle<()>>>,
+    file_system: Arc<Mutex<FileSystemMode>>,
 }
 
 /// 启动语言服务后端 WebSocket 服务并返回监听端口。
 #[tauri::command]
-pub async fn start_server(state: State<'_, LspState>) -> Result<u16, String> {
+pub async fn start_server(
+    state: State<'_, LspState>,
+    file_system: Option<FileSystemMode>,
+) -> Result<u16, String> {
     if state.server_task.lock().await.is_some() {
         return Err("LSP server already started".into());
     }
@@ -33,6 +57,9 @@ pub async fn start_server(state: State<'_, LspState>) -> Result<u16, String> {
         .await
         .map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let file_system = file_system.unwrap_or_default();
+    *state.file_system.lock().await = file_system;
+    let file_system_state = state.file_system.clone();
 
     let handle = tokio::spawn(async move {
         loop {
@@ -53,7 +80,8 @@ pub async fn start_server(state: State<'_, LspState>) -> Result<u16, String> {
             };
 
             // 每个连接一个独立的 LSP 服务实例
-            let builder = BackendBuilder::default();
+            let file_system = *file_system_state.lock().await;
+            let builder = BackendBuilder::default().with_file_system(file_system.into());
             let (service, socket) = LspService::new(move |client| builder.build(client));
 
             let (reader, writer) = tokio::io::split(WsStream::new(ws_stream));
@@ -63,4 +91,13 @@ pub async fn start_server(state: State<'_, LspState>) -> Result<u16, String> {
 
     *state.server_task.lock().await = Some(handle);
     Ok(port)
+}
+
+#[tauri::command]
+pub async fn set_lsp_file_system(
+    state: State<'_, LspState>,
+    file_system: FileSystemMode,
+) -> Result<(), String> {
+    *state.file_system.lock().await = file_system;
+    Ok(())
 }
