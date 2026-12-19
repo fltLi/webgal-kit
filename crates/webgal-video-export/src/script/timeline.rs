@@ -311,6 +311,18 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// 兑现待处理的 `-continue` 或阻塞截止时间。
+    fn settle_pending(&mut self) {
+        if let Some(at) = self.continue_at.take() {
+            if at > self.time_us {
+                self.time_us = at;
+            }
+            self.blocked_until.clear();
+        } else {
+            self.apply_blocking_deadline();
+        }
+    }
+
     /// 登记一个"演出结束时继续"的时间点 (`-continue` 的语义; `wait`/intro/视频在结束时
     /// 直接调用 [`Self::clear_blocking`] 结算, 不需要这个时间点)。
     fn set_continue_at(&mut self, duration_ms: u32) {
@@ -425,14 +437,7 @@ impl<'a> Compiler<'a> {
             // 待兑现的 `-continue` 优先: 它在自己的结束时结算其它非 hold 演出, 所以
             // 下一条从它结束处开始, 其它阻塞不再等。
             if !self.chained {
-                if let Some(at) = self.continue_at.take() {
-                    if at > self.time_us {
-                        self.time_us = at;
-                    }
-                    self.blocked_until.clear();
-                } else {
-                    self.apply_blocking_deadline();
-                }
+                self.settle_pending();
             }
 
             match &sentence {
@@ -580,6 +585,8 @@ impl<'a> Compiler<'a> {
     }
 
     fn finish(mut self) -> Plan {
+        // 脚本在 `end`/`return`/自然结尾停下时没有下一条语句兑现阻塞或继续, 在这里结算。
+        self.settle_pending();
         self.sort_time_keyed_lists();
         self.plan.meta.format_version = FORMAT_VERSION;
         self.plan.meta.duration_us =
@@ -1804,12 +1811,14 @@ impl<'a> Compiler<'a> {
             .transpose()?;
         // 引擎的 `-delayTime` 缺省是 1500ms, 既决定每行的出场间隔, 也决定整段时长。
         let delay_ms = sentence.delay.unwrap_or(Timing::DEFAULT_INTRO_DELAY_MS);
+        let animation = sentence.animation.to_string();
         let start = self.time_us;
-        let end = if sentence.hold {
-            start + Timing::ms(self.timing.intro_hold_ms)
+        let duration_ms = if sentence.hold {
+            self.timing.hold_intro_ms(lines.len(), delay_ms, &animation)
         } else {
-            start + self.timing.intro_ms(lines.len(), delay_ms) * 1000
+            self.timing.intro_ms(lines.len(), delay_ms, &animation)
         };
+        let end = start + duration_ms * 1000;
         self.plan.intros.push(IntroSegment {
             start_us: start,
             end_us: end,
@@ -1818,7 +1827,7 @@ impl<'a> Compiler<'a> {
             font_color: rgba(sentence.font_color, [1.0, 1.0, 1.0, 1.0]),
             background_color: rgba(sentence.background_color, [0.0, 0.0, 0.0, 1.0]),
             background,
-            animation: sentence.animation.to_string(),
+            animation,
             delay_ms,
         });
         self.time_us = end;

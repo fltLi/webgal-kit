@@ -33,6 +33,8 @@ pub struct Meta {
     pub font_scale: f32,
     /// 关闭舞台滤镜。
     pub disable_filters: bool,
+    /// 播放倍速; 时间线已按它缩放, 固定秒数的动画也按它提速。
+    pub playback_speed: f32,
 }
 
 impl Default for Meta {
@@ -49,6 +51,7 @@ impl Default for Meta {
             ui: true,
             font_scale: 1.0,
             disable_filters: false,
+            playback_speed: 1.0,
         }
     }
 }

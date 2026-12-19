@@ -4,9 +4,9 @@
 //!
 //! 这些换算是把 WebGAL 的运行时行为映射成编译期能算出的时间, 不是本 crate 自创的
 //! 节奏: 文字显示速度决定逐字间隔与文字动画时长, 自动播放速度决定一句显示完后的
-//! 等待, 语音尾部在语音时长之外再留一段, `intro` 的 `-delayTime` 同时决定逐行出场
-//! 间隔与整段时长。这里的时间参数以毫秒计算, 写入计划前再用 [`Timing::ms`] 转成
-//! 微秒, 避免在时间线里混用毫秒/秒。
+//! 等待, 语音尾部在语音时长之外再留一段, `intro` 的 `-delayTime` 决定逐行出场间隔,
+//! 整段时长还要覆盖最后一行动画与结尾停留。这里的时间参数以毫秒计算, 写入计划前
+//! 再用 [`Timing::ms`] 转成微秒, 避免在时间线里混用毫秒/秒。
 //!
 //! 两个速度参数的含义与 WebGAL 一致 (默认值见 [`TimingConfig::default`]):
 //! - `text_speed`(文字显示速度, 0..=100): 越大字出得越快, 每字间隔
@@ -29,7 +29,7 @@ pub struct Timing {
     pub voice_tail_ms: u32,
     /// 选项菜单的展示时长 (毫秒)。
     pub choice_show_ms: u32,
-    /// `intro -hold` 的停留时长 (毫秒)。
+    /// `intro -hold` 的最短展示时长 (毫秒); 动画播不完时自动延长。
     pub intro_hold_ms: u32,
     /// 片尾额外停留 (毫秒)。
     pub end_tail_ms: u32,
@@ -37,9 +37,20 @@ pub struct Timing {
 
 impl Timing {
     /// 引擎给每行 intro 的默认 `animationDelay`, 见 `Core/gameScripts/intro.tsx`
-    /// (`getNumberArgByKey(sentence, 'delayTime') ?? 1500`)。它同时决定整段时长:
-    /// `1000 + delayTime * 行数`。
+    /// (`getNumberArgByKey(sentence, 'delayTime') ?? 1500`)。引擎原公式
+    /// `1000 + delayTime * 行数` 在这里作为整段时长的下限。
     pub const DEFAULT_INTRO_DELAY_MS: u32 = 1500;
+    /// intro 的结尾停留 (引擎 `intro.tsx` 的 `endWait`); 引擎把它算进
+    /// `baseDuration` 与 `duration`, 这里也用它保证动画播完后有停留。
+    pub const INTRO_END_WAIT_MS: u64 = 1000;
+    /// intro 单行动画时长: fadeIn / slideIn / typingEffect 为 1.5s,
+    /// pixelateEffect / revealAnimation 为 3s; 未知动画按引擎默认 fadeIn 处理。
+    pub fn intro_animation_ms(animation: &str) -> u64 {
+        match animation {
+            "pixelateEffect" | "revealAnimation" => 3000,
+            _ => 1500,
+        }
+    }
     /// 从导出配置构造, 数值超出 0..=100 会被夹取.
     pub fn new(config: &TimingConfig) -> Self {
         let text_speed = f64::from(config.text_speed.min(100));
@@ -68,8 +79,35 @@ impl Timing {
     }
 
     /// 非 hold 的 intro 持续时间 (毫秒).
-    pub fn intro_ms(&self, lines: usize, delay_ms: u32) -> u64 {
-        1000 + u64::from(delay_ms) * lines as u64
+    ///
+    /// 引擎公式 `1000 + delayTime * 行数` 可能早于最后一行动画结束, 尤其是
+    /// `delayTime` 小于动画时长或使用 3s 动画时; 这里延伸到最后一行动画播完再加
+    /// 结尾停留, 并保留引擎原公式作为下限。
+    pub fn intro_ms(&self, lines: usize, delay_ms: u32, animation: &str) -> u64 {
+        let lines = lines.max(1) as u64;
+        let engine_ms = 1000 + u64::from(delay_ms) * lines;
+        let animation_ms = u64::from(delay_ms) * (lines - 1)
+            + Self::intro_animation_ms(animation)
+            + Self::INTRO_END_WAIT_MS;
+        engine_ms.max(animation_ms)
+    }
+
+    /// hold 的 intro 持续时间 (毫秒).
+    ///
+    /// 引擎的 hold intro 不会按 `duration` 自动卸载: 它在 `baseDuration` 后解除
+    /// 自动播放阻塞, 自动播放再等 `auto_delay_ms` 才推进。导出没有用户交互, 用
+    /// 同一节奏作为下限, 同时保留配置的 `intro_hold_ms`, 并保证最后一行动画播完
+    /// 后仍有结尾停留。
+    pub fn hold_intro_ms(&self, lines: usize, delay_ms: u32, animation: &str) -> u64 {
+        let lines = lines.max(1) as u64;
+        let delay_ms = u64::from(delay_ms);
+        let animation_end_ms = delay_ms * (lines - 1) + Self::intro_animation_ms(animation);
+        let autoplay_ms =
+            Self::INTRO_END_WAIT_MS + delay_ms * lines + self.auto_delay_ms.round() as u64;
+        animation_end_ms
+            .saturating_add(Self::INTRO_END_WAIT_MS)
+            .max(autoplay_ms)
+            .max(u64::from(self.intro_hold_ms))
     }
 
     /// 毫秒转微秒.
@@ -98,5 +136,23 @@ mod tests {
         let timing = Timing::new(&TimingConfig::default());
         // 语音 5000 + 尾部 200 = 5200, 再等 1570
         assert_eq!(timing.say_ms(1, 5_000), 6_770);
+    }
+
+    #[test]
+    fn intro_waits_for_last_line_animation() {
+        let timing = Timing::new(&TimingConfig::default());
+        // 默认 delay 1500 与 1.5s 动画刚好等于引擎原公式。
+        assert_eq!(timing.intro_ms(2, 1500, "fadeIn"), 4_000);
+        // 3s 动画: 最后一行 1500ms 出场 + 3000ms 动画 + 1000ms 结尾停留。
+        assert_eq!(timing.intro_ms(2, 1500, "pixelateEffect"), 5_500);
+        // 小 delay 时引擎原公式 1300ms 不够 1.5s 动画。
+        assert_eq!(timing.intro_ms(1, 300, "fadeIn"), 2_500);
+        // hold 与引擎自动播放一致: 解除阻塞 (1000 + delay * 行数) 后再等 auto_delay。
+        // 单行 delay 300 的自动播放下限 2870ms 高于动画 1.5s + 结尾停留 1s。
+        assert_eq!(timing.hold_intro_ms(1, 300, "fadeIn"), 2_870);
+        // 2 行 pixelateEffect: 4000 + 1570 与动画 4500 + 1000 取较大值。
+        assert_eq!(timing.hold_intro_ms(2, 1500, "pixelateEffect"), 5_570);
+        // 动画保护仍高于自动播放下限的情况。
+        assert_eq!(timing.hold_intro_ms(1, 300, "pixelateEffect"), 4_000);
     }
 }

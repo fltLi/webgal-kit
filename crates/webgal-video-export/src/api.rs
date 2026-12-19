@@ -373,6 +373,7 @@ fn scale_time(plan: &mut plan::Plan, speed: f32) {
     }
 
     plan.meta.duration_us = us(plan.meta.duration_us, speed);
+    plan.meta.playback_speed = speed;
 
     for asset in plan.assets.values_mut() {
         if let Some(duration) = asset.duration_us {
@@ -421,6 +422,7 @@ fn scale_time(plan: &mut plan::Plan, speed: f32) {
     for segment in &mut plan.intros {
         segment.start_us = us(segment.start_us, speed);
         segment.end_us = us(segment.end_us, speed);
+        segment.delay_ms = ms(segment.delay_ms, speed);
     }
 
     for segment in &mut plan.videos {

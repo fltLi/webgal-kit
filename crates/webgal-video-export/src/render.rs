@@ -539,6 +539,11 @@ fn scene_from_plan(plan: &Plan) -> Scene {
         // 旧 C ABI 在 set_meta 里夹 0.1..4 (非有限值回退 1.0); 这里补回同一约束。
         font_scale: clamp_finite(plan.meta.font_scale, 0.1, 4.0, 1.0),
         disable_filters: plan.meta.disable_filters,
+        playback_speed: if plan.meta.playback_speed.is_finite() && plan.meta.playback_speed > 0.0 {
+            plan.meta.playback_speed
+        } else {
+            1.0
+        },
     };
     Scene {
         meta,

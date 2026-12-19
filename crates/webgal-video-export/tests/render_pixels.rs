@@ -580,6 +580,30 @@ fn intro_fade_in_midpoint_is_partial() {
     assert!(bright > 200, "2s 后文字应不透明, 实际 {bright}");
 }
 
+#[test]
+fn intro_animation_speed_matches_playback_speed() {
+    // 2x 导出时 0.6s 处已播到动画 1.2s (进度 0.8), 应比 1x 同刻更亮。
+    let project = project_with([0, 0, 0, 255], None);
+    let normal = intro_scene(&project, 640, 360, "fadeIn", vec!["Abc Efg"]);
+    let mut fast = normal.clone();
+    fast.meta.playback_speed = 2.0;
+    let Some(mut renderer) = renderer(640, 360, FxaaMode::Off) else {
+        return;
+    };
+    let Some(normal_frame) = render(&mut renderer, &normal, 600_000) else {
+        return;
+    };
+    let Some(fast_frame) = render(&mut renderer, &fast, 600_000) else {
+        return;
+    };
+    let normal_bright = brightest(&normal_frame);
+    let fast_bright = brightest(&fast_frame);
+    assert!(
+        fast_bright > normal_bright + 30,
+        "2x 动画应更快变亮, 实际 {fast_bright} vs {normal_bright}"
+    );
+}
+
 /// “接近最亮 / 中间灰度”的归一化像素占比。
 fn softness_ratios(frame: &Frame) -> [f64; 2] {
     let mut maximum = 0i32;

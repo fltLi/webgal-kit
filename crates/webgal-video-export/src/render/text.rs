@@ -109,7 +109,8 @@ fn intro_animation(
             let ramp = if half < 1.0 { half } else { 2.0 - half };
             state.blur = 5.0 * stage.scale * ramp;
         }
-        _ => {}
+        // 引擎对未知动画回退到 fadeIn。
+        _ => state.alpha = progress,
     }
     state
 }
@@ -259,6 +260,7 @@ struct UiStage {
     height: f32,
     scale: f32,
     font_scale: f32,
+    playback_speed: f32,
 }
 
 /// 一次文本段布局的上下文。
@@ -433,6 +435,7 @@ impl TextRenderer {
             height: scene.meta.stage_h.max(1) as f32,
             scale: scene.meta.stage_w.max(1) as f32 / DESIGN_WIDTH,
             font_scale: base_font_scale + FONT_SCALE_BOOST,
+            playback_speed: scene.meta.playback_speed,
         };
         self.frame_aspect = stage.width / stage.height.max(1.0);
         // C++ prepare: shadow_blur_px_ = clamp(text_shadow_blur*text_scale*scale, 0, 24)。
@@ -493,9 +496,11 @@ impl TextRenderer {
         let left = 4.0 * size;
         let elapsed = (t_us.saturating_sub(intro.start_us)) as f32 / 1_000_000.0;
         let delay = intro.delay_ms as f32 / 1000.0;
+        // 时间线已按播放倍速缩短, 固定秒数的动画也要按同一倍速播放。
+        let animation_speed = stage.playback_speed.max(0.000_1);
         let mut baseline = 3.0 * size + 0.80 * size;
         for (line_index, line) in intro.lines.iter().enumerate() {
-            let line_elapsed = (elapsed - delay * line_index as f32).max(0.0);
+            let line_elapsed = ((elapsed - delay * line_index as f32).max(0.0)) * animation_speed;
             let state = intro_animation(&intro.animation, line, line_elapsed, stage);
             let color = [
                 intro.font_color[0],
