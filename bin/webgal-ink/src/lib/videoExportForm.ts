@@ -51,8 +51,6 @@ export interface ExportFormValues {
 /** 不属于导出参数、只影响「上次参数」与路线的表单字段。 */
 export interface ExportPersistedValues {
   lockStartScene: boolean;
-  /** 未经 trim 的目录草稿。 */
-  outputDirectory: string;
 }
 
 /** 表单 → 后端 `ExportConfig` 选项; 勾选语义在这里翻译成否定字段。 */
@@ -104,6 +102,5 @@ export function buildExportPreferences(
     includeUi: form.includeUi,
     fxaa: form.fxaa,
     lockStartScene: persisted.lockStartScene,
-    outputDirectory: persisted.outputDirectory.trim(),
   };
 }

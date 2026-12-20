@@ -6,7 +6,6 @@ import { deriveExportIssues, type ExportIssueInput } from '../src/lib/videoExpor
 
 function input(partial: Partial<ExportIssueInput> = {}): ExportIssueInput {
   return {
-    supported: true,
     formReady: true,
     outputDirectory: 'D:/exports',
     outputName: 'start.mp4',
@@ -95,11 +94,5 @@ describe('deriveExportIssues', () => {
     const issues = deriveExportIssues(input({ preflightText: '' }));
     expect(issues.footerLevel).toBe('ok');
     expect(issues.footerText).toBe('正在预检…');
-  });
-
-  it('不支持视频导出时不允许导出，footer 留空', () => {
-    const issues = deriveExportIssues(input({ supported: false }));
-    expect(issues.ready).toBe(false);
-    expect(issues.footerText).toBe('');
   });
 });

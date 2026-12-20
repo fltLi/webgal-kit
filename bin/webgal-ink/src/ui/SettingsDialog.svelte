@@ -7,11 +7,19 @@
 
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
+  import { downloadDir } from '@tauri-apps/api/path';
   import { open } from '@tauri-apps/plugin-dialog';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { onMount } from 'svelte';
 
-  import { importCubismCore, videoExportStatus, type VideoExportStatus } from '../commands/videoExport';
+  import {
+    importCubismCore,
+    videoExportFfmpegStatus,
+    videoExportStatus,
+    type FfmpegEnvironmentStatus,
+    type VideoExportStatus,
+  } from '../commands/videoExport';
+  import type { VideoExportLocationPreferences } from '../lib/settings';
   import type { IconName } from './icons';
   import { appStore, actions, type SettingsCategory } from '../state/store.svelte';
   import AppDialog from './AppDialog.svelte';
@@ -24,6 +32,7 @@
 
   const settings = $derived(appStore.settings);
   const CUBISM_SDK_DOWNLOAD_URL = 'https://www.live2d.com/sdk/download/native/';
+  const FFMPEG_INSTALL_SEARCH_URL = 'https://www.bing.com/search?q=FFmpeg+download';
 
   /**
    * 应用版本, 向 Tauri 要 (`tauri.conf.json` 的 `version` 是唯一权威): 硬编码的字符串发版时
@@ -31,24 +40,91 @@
    */
   let version = $state('');
 
-  /** 视频导出组件状态: 渲染器是否编译进来、Live2D Core 是否已导入。 */
+  /** Live2D Core 是否已导入。 */
   let videoStatus = $state<VideoExportStatus | null>(null);
+  let videoStatusError = $state('');
   let importingLive2d = $state(false);
   let live2dImportError = $state('');
+  let ffmpegStatus = $state<FfmpegEnvironmentStatus | null>(null);
+  let ffmpegCheckError = $state('');
+  let outputDirectoryError = $state('');
+  const exportDirectoryDraft = $derived(settings.videoExportLocation.directory);
+  let videoStatusCheckInProgress = false;
+  let ffmpegCheckInProgress = false;
 
   onMount(() => {
     void getVersion()
       .then((value) => (version = value))
       .catch(() => {});
+  });
+
+  $effect(() => {
+    if (!appStore.settingsOpen || appStore.settingsCategory !== 'render') return;
     void refreshVideoStatus();
+    const timer = window.setInterval(() => void refreshVideoStatus(), 2_000);
+    return () => window.clearInterval(timer);
   });
 
   async function refreshVideoStatus(): Promise<void> {
+    if (videoStatusCheckInProgress) return;
+    videoStatusCheckInProgress = true;
     try {
       videoStatus = await videoExportStatus();
-    } catch {
-      // 命令不存在 (旧后端) 时保持 null, 界面显示为"未启用"
+      videoStatusError = '';
+      void refreshFfmpegStatus();
+    } catch (error) {
+      videoStatusError = String(error);
+    } finally {
+      videoStatusCheckInProgress = false;
     }
+  }
+
+  async function refreshFfmpegStatus(): Promise<void> {
+    if (ffmpegCheckInProgress) return;
+    ffmpegCheckInProgress = true;
+    ffmpegCheckError = '';
+    try {
+      ffmpegStatus = await videoExportFfmpegStatus();
+    } catch (error) {
+      ffmpegStatus = null;
+      ffmpegCheckError = String(error);
+    } finally {
+      ffmpegCheckInProgress = false;
+    }
+  }
+
+  function patchVideoExportLocation(changes: Partial<VideoExportLocationPreferences>): void {
+    patch({ videoExportLocation: { ...settings.videoExportLocation, ...changes } });
+  }
+
+  async function pickVideoExportDirectory(): Promise<void> {
+    outputDirectoryError = '';
+    try {
+      const selected = await open({
+        title: '选择默认视频导出目录',
+        directory: true,
+        multiple: false,
+        defaultPath: settings.videoExportLocation.directory || undefined,
+      });
+      if (typeof selected !== 'string') return;
+      patchVideoExportLocation({ mode: 'custom', directory: selected });
+    } catch (error) {
+      outputDirectoryError = String(error);
+    }
+  }
+
+  async function changeOutputDirectoryMode(mode: 'project' | 'custom'): Promise<void> {
+    if (mode === 'custom' && !settings.videoExportLocation.directory.trim()) {
+      outputDirectoryError = '';
+      try {
+        patchVideoExportLocation({ mode, directory: await downloadDir() });
+      } catch (error) {
+        outputDirectoryError = String(error);
+      }
+      return;
+    }
+    outputDirectoryError = '';
+    patchVideoExportLocation({ mode });
   }
 
   async function pickCubismCore(): Promise<void> {
@@ -56,9 +132,9 @@
     let chosen: string | null;
     try {
       const selected = await open({
-        title: '选择 Cubism SDK 压缩包或 Core DLL',
+        title: '选择 Cubism SDK 压缩包或 Core 动态库',
         multiple: false,
-        filters: [{ name: 'Cubism SDK 或 Core DLL', extensions: ['zip', 'dll'] }],
+        filters: [{ name: 'Cubism SDK 或 Core 动态库', extensions: ['zip', 'dll', 'dylib', 'so'] }],
       });
       if (typeof selected !== 'string') return;
       chosen = selected;
@@ -99,6 +175,11 @@
   const GIT_DIFF_OPTIONS = [
     { value: 'sideBySide', label: '并排' },
     { value: 'inline', label: '内联' },
+  ];
+
+  const OUTPUT_DIRECTORY_OPTIONS = [
+    { value: 'project', label: '跟随当前项目' },
+    { value: 'custom', label: '自定义目录' },
   ];
 
   function close() {
@@ -208,33 +289,88 @@
           </section>
         {:else if appStore.settingsCategory === 'render'}
           <section class="settings-group">
-            <h3>渲染器</h3>
-            <p class="muted">
-              {#if videoStatus?.supported}
-                视频渲染器已随应用内置，可直接用于导出。
-              {:else}
-                当前构建未启用视频渲染器。
-              {/if}
-            </p>
+            <h3>导出</h3>
+            <div class="settings-field">
+              <span class="settings-label">默认位置</span>
+              <div class="settings-export-location-row">
+                <Select
+                  value={settings.videoExportLocation.mode}
+                  options={OUTPUT_DIRECTORY_OPTIONS}
+                  className="settings-export-location-mode"
+                  title="选择默认视频导出目录策略"
+                  onchange={(next) => void changeOutputDirectoryMode(next as 'project' | 'custom')}
+                />
+                <div class="input-row">
+                  <input
+                    class="ui-input"
+                    readonly
+                    value={exportDirectoryDraft}
+                    disabled={settings.videoExportLocation.mode === 'project'}
+                    title={exportDirectoryDraft}
+                  />
+                  <Button
+                    icon="FolderOpen"
+                    title="选择默认视频导出目录"
+                    disabled={settings.videoExportLocation.mode === 'project'}
+                    onclick={() => void pickVideoExportDirectory()}
+                  />
+                </div>
+              </div>
+            </div>
+            {#if outputDirectoryError}
+              <p class="settings-inline-error" role="alert">{outputDirectoryError}</p>
+            {/if}
           </section>
 
           <section class="settings-group">
-            <h3>Live2D 渲染</h3>
-            {#if videoStatus?.supported}
-              <p class="live2d-status">核心库：{videoStatus.live2dCore ? '已导入' : '未导入'}</p>
-              <p class="muted">可选择 SDK ZIP 压缩包或单独的 DLL，自动检测并导入。</p>
-              <div class="settings-actions">
-                <Button icon="Open" disabled={importingLive2d} onclick={() => void pickCubismCore()}>
-                  {importingLive2d ? '正在导入…' : videoStatus.live2dCore ? '重新导入' : '导入'}
-                </Button>
-                <Button icon="Globe" onclick={() => void openUrl(CUBISM_SDK_DOWNLOAD_URL)}>下载 SDK</Button>
-                <Button icon="ArrowSync" onclick={() => void refreshVideoStatus()}>重新检测</Button>
+            <h3>环境</h3>
+            {#if videoStatus}
+              <div class="settings-field">
+                <span class="settings-label">FFmpeg</span>
+                <div class="settings-environment-row">
+                  {#if ffmpegStatus?.available}
+                    <span class="live2d-status" title={ffmpegStatus.version ?? undefined}>{ffmpegStatus.version}</span>
+                  {:else if ffmpegStatus}
+                    <span class="muted" title={ffmpegStatus.error ?? undefined}>未检测到（PATH）</span>
+                  {:else if ffmpegCheckError}
+                    <span class="settings-inline-error" title={ffmpegCheckError}>检测失败</span>
+                  {:else}
+                    <span class="muted">检测中…</span>
+                  {/if}
+                  <div class="settings-actions">
+                    <Button icon="Globe" title="安装 FFmpeg" onclick={() => void openUrl(FFMPEG_INSTALL_SEARCH_URL)}>
+                      安装 FFmpeg
+                    </Button>
+                  </div>
+                </div>
+                {#if ffmpegCheckError}
+                  <p class="settings-inline-error" role="alert">{ffmpegCheckError}</p>
+                {/if}
               </div>
+              <div class="settings-field">
+                <span class="settings-label">Live2D</span>
+                <div class="settings-environment-row">
+                  <span class:live2d-status={videoStatus.live2dCore} class:muted={!videoStatus.live2dCore}>
+                    {videoStatus.live2dCore ? '已导入' : '未导入'}
+                  </span>
+                  <div class="settings-actions">
+                    <Button icon="Open" disabled={importingLive2d} onclick={() => void pickCubismCore()}>
+                      {importingLive2d ? '正在导入…' : videoStatus.live2dCore ? '重新导入' : '导入'}
+                    </Button>
+                    <Button icon="Globe" onclick={() => void openUrl(CUBISM_SDK_DOWNLOAD_URL)}>下载 SDK</Button>
+                  </div>
+                </div>
+              </div>
+              {#if videoStatusError}
+                <p class="settings-inline-error" role="alert">{videoStatusError}</p>
+              {/if}
               {#if live2dImportError}
                 <p class="settings-inline-error" role="alert">{live2dImportError}</p>
               {/if}
+            {:else if videoStatusError}
+              <p class="settings-inline-error" role="alert">{videoStatusError}</p>
             {:else}
-              <p class="muted">视频渲染器不可用。</p>
+              <p class="muted">检测中…</p>
             {/if}
           </section>
         {:else if appStore.settingsCategory === 'about'}

@@ -2537,6 +2537,17 @@ body.resizing {
   flex: none;
 }
 
+.settings-export-location-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-export-location-row > .settings-export-location-mode {
+  flex: none;
+  width: 100%;
+}
+
 /* -------- 快照打包 -------- */
 /* 前置对话框: 打包规则说明 + 局限提示 (正常文字, 不是错误) */
 .snapshot-intro {
@@ -7313,10 +7324,22 @@ body.path-dragging * {
   color: #e0a16a;
 }
 
-/* 一排普通按钮 (设置页里的"导入 / 重新检测"): `.input-row` 会把首个子项拉满, 不适合这里 */
+/* 一排普通按钮 (设置页里的"导入 / 安装"): `.input-row` 会把首个子项拉满, 不适合这里 */
 .settings-actions {
   display: flex;
   gap: 8px;
+}
+
+.settings-environment-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-environment-row > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .live2d-status {

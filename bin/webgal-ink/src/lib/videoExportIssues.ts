@@ -13,8 +13,6 @@ export interface ExportFieldIssues {
 }
 
 export interface ExportIssueInput {
-  /** 当前构建是否链接了渲染器。 */
-  supported: boolean;
   /** 项目信息是否已经读完; 未读完时不显示字段错误, 避免自动填名前的闪烁。 */
   formReady: boolean;
   outputDirectory: string;
@@ -58,14 +56,11 @@ export function deriveExportIssues(input: ExportIssueInput): ExportIssueSummary 
   const blocking = input.preflightError ? [`预检失败：${input.preflightError}`] : [];
   const fieldCount = [fields.directory, fields.name, fields.layers].filter(Boolean).length;
   const problemCount = fieldCount + blocking.length;
-  const ready = input.supported && input.formReady && problemCount === 0;
+  const ready = input.formReady && problemCount === 0;
 
   let footerLevel: ExportIssueSummary['footerLevel'] = 'ok';
   let footerText: string;
-  if (!input.supported) {
-    // 不支持时页面顶部已有说明, footer 不再重复。
-    footerText = '';
-  } else if (!input.formReady) {
+  if (!input.formReady) {
     footerText = '正在读取项目信息…';
   } else if (problemCount > 0) {
     footerLevel = 'error';

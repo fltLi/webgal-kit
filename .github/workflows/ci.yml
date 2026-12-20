@@ -46,11 +46,17 @@ jobs:
           sudo apt-get install -y ffmpeg mesa-vulkan-drivers libvulkan1 fonts-noto-cjk \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
 
-      # Tauri 构建要求 bin/webgal-ink/dist 存在。
-      - name: Create placeholder frontend dist
-        run: |
-          mkdir -p bin/webgal-ink/dist
-          printf '<!doctype html><html><body></body></html>' > bin/webgal-ink/dist/index.html
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
+      - name: Install Ink frontend dependencies
+        run: bun install --frozen-lockfile
+        working-directory: bin/webgal-ink
+
+      - name: Build Ink frontend
+        run: bun run build
+        working-directory: bin/webgal-ink
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -63,9 +69,9 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace --exclude webgal-ink -- --test-threads=1
 
-      # 关闭 video-export 的 stub 路径与真实实现共享 command 名称与签名, 也要能编译。
-      - name: Check stub build (no video export)
-        run: cargo check --locked -p webgal-ink --no-default-features
+      # Ink 视频导出在 Linux CI 上也编译真实跨平台实现。
+      - name: Check Ink backend
+        run: cargo check --locked -p webgal-ink
 
   # Ink 前端、novel-preprocess 与宣传页共用根编排脚本, 一个 job 跑完。
   web:
