@@ -105,6 +105,9 @@ pub fn build_filter_chain_forced(
     let render_w = render_w as f32;
     let render_h = render_h as f32;
 
+    // 顺序对应引擎 FILTER_CONFIGS 的优先级降序 (Adjustment 最先, Reflection 最后):
+    // PIXI 按 filters 数组顺序执行, 引擎按优先级插到数组前部, 所以倒角先于泛光、
+    // 泛光先于胶片与模糊, 倒角高光才会被后续泛光晕开。
     let adjust = transform.brightness != 1.0
         || transform.contrast != 1.0
         || transform.saturation != 1.0
@@ -131,7 +134,7 @@ pub fn build_filter_chain_forced(
         step.params = [
             radians.cos() * thickness,
             radians.sin() * thickness,
-            0.0,
+            transform.bevel_softness,
             0.0,
         ];
         step.params2 = [
@@ -140,6 +143,15 @@ pub fn build_filter_chain_forced(
             transform.bevel_b,
             transform.bevel,
         ];
+        steps.push(step);
+    }
+
+    if transform.film_godray {
+        let mut step = FilterStep::new(FilterKind::Godray);
+        let radians = 30.0 * std::f32::consts::PI / 180.0;
+        step.params = [1.0, radians.cos(), radians.sin(), render_w / render_h];
+        step.params2 = [0.0, 0.5, 2.5, 1.0];
+        step.params4 = [render_w, render_h, 0.0, 0.0];
         steps.push(step);
     }
 
@@ -182,6 +194,12 @@ pub fn build_filter_chain_forced(
         step.params4 = [render_w, render_h, 0.0, 0.0];
         steps.push(step);
     }
+    if transform.film_glitch {
+        let mut step = FilterStep::new(FilterKind::Glitch);
+        step.params = [5.0, 100.0, 0.0, (t_us % 1_000_003) as f32 / 1_000_003.0];
+        step.params4 = [render_w, render_h, 0.0, 0.0];
+        steps.push(step);
+    }
     if transform.film_dot {
         let mut step = FilterStep::new(FilterKind::DotFilm);
         step.params = [5.0, 1.0, 0.0, 0.0];
@@ -192,41 +210,6 @@ pub fn build_filter_chain_forced(
         let mut step = FilterStep::new(FilterKind::RgbSplit);
         step.params = [-10.0 * scale, 0.0, 0.0, 10.0 * scale];
         step.params2 = [0.0, 0.0, render_w, render_h];
-        steps.push(step);
-    }
-    if transform.film_reflection {
-        let mut step = FilterStep::new(FilterKind::Reflection);
-        step.params = [1.0, 0.5, 0.0, 0.0];
-        step.params2 = [0.0, 20.0, 30.0, 100.0];
-        step.params3 = [1.0, 1.0, 0.0, 0.0];
-        step.params4 = [render_w, render_h, 0.0, 0.0];
-        steps.push(step);
-    }
-    if transform.radius_alpha > 0.001 {
-        let mut step = FilterStep::new(FilterKind::RadiusAlpha);
-        step.params = [transform.radius_alpha, 0.5, 0.5, 0.0];
-        steps.push(step);
-    }
-    if transform.shockwave > 0.001 {
-        let mut step = FilterStep::new(FilterKind::Shockwave);
-        step.params = [0.5, 0.5, transform.shockwave, 0.0];
-        step.params2 = [30.0, 160.0, 500.0, -1.0];
-        step.params3[0] = 1.0;
-        step.params4 = [render_w, render_h, 0.0, 0.0];
-        steps.push(step);
-    }
-    if transform.film_godray {
-        let mut step = FilterStep::new(FilterKind::Godray);
-        let radians = 30.0 * std::f32::consts::PI / 180.0;
-        step.params = [1.0, radians.cos(), radians.sin(), render_w / render_h];
-        step.params2 = [0.0, 0.5, 2.5, 1.0];
-        step.params4 = [render_w, render_h, 0.0, 0.0];
-        steps.push(step);
-    }
-    if transform.film_glitch {
-        let mut step = FilterStep::new(FilterKind::Glitch);
-        step.params = [5.0, 100.0, 0.0, (t_us % 1_000_003) as f32 / 1_000_003.0];
-        step.params4 = [render_w, render_h, 0.0, 0.0];
         steps.push(step);
     }
 
@@ -244,6 +227,28 @@ pub fn build_filter_chain_forced(
             step.params[1] = step_y;
             steps.push(step);
         }
+    }
+
+    if transform.shockwave > 0.001 {
+        let mut step = FilterStep::new(FilterKind::Shockwave);
+        step.params = [0.5, 0.5, transform.shockwave, 0.0];
+        step.params2 = [30.0, 160.0, 500.0, -1.0];
+        step.params3[0] = 1.0;
+        step.params4 = [render_w, render_h, 0.0, 0.0];
+        steps.push(step);
+    }
+    if transform.radius_alpha > 0.001 {
+        let mut step = FilterStep::new(FilterKind::RadiusAlpha);
+        step.params = [transform.radius_alpha, 0.5, 0.5, 0.0];
+        steps.push(step);
+    }
+    if transform.film_reflection {
+        let mut step = FilterStep::new(FilterKind::Reflection);
+        step.params = [1.0, 0.5, 0.0, 0.0];
+        step.params2 = [0.0, 20.0, 30.0, 100.0];
+        step.params3 = [1.0, 1.0, 0.0, 0.0];
+        step.params4 = [render_w, render_h, 0.0, 0.0];
+        steps.push(step);
     }
     steps
 }
@@ -758,5 +763,51 @@ mod tests {
         assert_eq!(chain.len(), 6);
         assert_eq!(chain[0].kind, FilterKind::Extract);
         assert_eq!(chain[5].kind, FilterKind::Bloom);
+    }
+
+    #[test]
+    fn chain_order_matches_engine_filter_priority() {
+        let transform = Transform {
+            brightness: 0.8,
+            bevel: 1.0,
+            bevel_thickness: 15.0,
+            bevel_softness: 0.5,
+            film_godray: true,
+            bloom: 0.5,
+            bloom_blur: 8.0,
+            film_old: true,
+            film_glitch: true,
+            film_dot: true,
+            film_rgb: true,
+            blur: 1.0,
+            shockwave: 0.5,
+            radius_alpha: 0.5,
+            film_reflection: true,
+            ..Transform::default()
+        };
+        let chain = build_filter_chain(&transform, false, 0, 1920, 1080, 1);
+        let kinds = chain.iter().map(|step| step.kind).collect::<Vec<_>>();
+        let mut expected = vec![
+            FilterKind::Adjustment,
+            FilterKind::Bevel,
+            FilterKind::Godray,
+            FilterKind::Extract,
+        ];
+        expected.extend([FilterKind::Kawase; 4]);
+        expected.extend([
+            FilterKind::Bloom,
+            FilterKind::OldFilm,
+            FilterKind::Glitch,
+            FilterKind::DotFilm,
+            FilterKind::RgbSplit,
+        ]);
+        expected.extend([FilterKind::Blur; 8]);
+        expected.extend([
+            FilterKind::Shockwave,
+            FilterKind::RadiusAlpha,
+            FilterKind::Reflection,
+        ]);
+        assert_eq!(kinds, expected);
+        assert_eq!(chain[1].params[2], 0.5, "倒角柔化随参数传入 shader");
     }
 }

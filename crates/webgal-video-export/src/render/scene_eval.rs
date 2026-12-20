@@ -37,6 +37,7 @@ pub fn blend_transform(from: &Transform, to: &Transform, progress: f32) -> Trans
     result.bevel = lerp(from.bevel, to.bevel, progress);
     result.bevel_thickness = lerp(from.bevel_thickness, to.bevel_thickness, progress);
     result.bevel_rotation = lerp(from.bevel_rotation, to.bevel_rotation, progress);
+    result.bevel_softness = lerp(from.bevel_softness, to.bevel_softness, progress);
     result.bevel_r = lerp(from.bevel_r, to.bevel_r, progress);
     result.bevel_g = lerp(from.bevel_g, to.bevel_g, progress);
     result.bevel_b = lerp(from.bevel_b, to.bevel_b, progress);
