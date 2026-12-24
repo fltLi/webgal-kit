@@ -43,6 +43,28 @@ impl Project {
         }
     }
 
+    /// 创建带有初始资源的项目
+    ///
+    /// # Behavior
+    /// * 调用者需要保证资源路径的正确性, 边界情况见 [`Folder::from_vec`].
+    /// * 位于中的项目配置 [`Resource::Config`] 会忽略, 请显式传入.
+    ///
+    /// # Performance
+    /// 并发使用 [`Folder::from_vec`] 构建各资源目录, 比逐一插入更快.
+    pub fn with_resources<I>(config: impl Into<Config>, resources: I) -> Self
+    where
+        I: IntoIterator<Item = Resource>,
+    {
+        let mut project = Self {
+            config: config.into(),
+            resource: ResourceTable::from_iter(resources),
+            ..Default::default()
+        };
+        project.rebuild_idents();
+        project.rebuild_variables();
+        project
+    }
+
     /// 插入 / 修改项目文件
     ///
     /// # Arguments
@@ -185,6 +207,15 @@ impl Project {
         }
 
         Ok(())
+    }
+
+    fn rebuild_idents(&mut self) {
+        self.ident.clear();
+        self.resource
+            .scene
+            .iter_recursively()
+            .filter_map(|(_, node)| node.as_item())
+            .for_each(|scene| self.ident.insert_scene(scene));
     }
 
     fn rebuild_variables(&mut self) {

@@ -225,6 +225,14 @@ impl Backend {
         )
         .await
         else {
+            if !cancel.load(AtomicOrdering::Acquire) {
+                let detail = errors
+                    .last()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "未知错误".to_string());
+                return Err(anyhow!("项目 `{project_path}` 初始化失败: {detail}"));
+            }
+
             debug!(project = %project_path, "Project initialization cancelled");
             errors.clear();
             return Ok(());

@@ -58,6 +58,60 @@ impl ResourceTable {
     }
 }
 
+impl FromIterator<Resource> for ResourceTable {
+    /// 初始化资源表
+    ///
+    /// # Behavior
+    /// * 调用者需要保证资源路径的正确性, 边界情况见 [`Folder::from_vec`].
+    ///
+    /// # Performance
+    /// 并发使用 [`Folder::from_vec`] 构建各资源目录, 比逐一插入更快.
+    fn from_iter<I: IntoIterator<Item = Resource>>(iter: I) -> Self {
+        macro_rules! initialize {
+            ($iter:expr; $(
+                $variant:ident($path:ident $(, $value:ident)?)
+                    => $folder:ident: $resources:ident($item:expr)
+            ),+ $(,)?) => {{
+                $(let mut $resources = Vec::new();)+
+
+                for resource in $iter {
+                    match resource {
+                        $(
+                            Resource::$variant($path $(, $value)?) => {
+                                $resources.push(($path, $item));
+                            }
+                        )+
+                        Resource::Config(_) => {}
+                    }
+                }
+
+                $(let mut $folder = Folder::new();)+
+                rayon::scope(|scope| {
+                    $({
+                        let output = &mut $folder;
+                        let resources = $resources;
+                        scope.spawn(move |_| {
+                            *output = Folder::from_vec(resources);
+                        });
+                    })+
+                });
+
+                Self { $($folder,)+ }
+            }};
+        }
+
+        initialize!(iter;
+            Scene(path, scene) => scene: scene_resources(scene),
+            Animation(path, animation) => animation: animation_resources(animation),
+            Background(path) => background: background_resources(()),
+            Figure(path, figure) => figure: figure_resources(figure),
+            Bgm(path) => bgm: bgm_resources(()),
+            Vocal(path) => vocal: vocal_resources(()),
+            Video(path) => video: video_resources(()),
+        )
+    }
+}
+
 /// 解析后的资源项
 pub enum Resource {
     Config(Config),
