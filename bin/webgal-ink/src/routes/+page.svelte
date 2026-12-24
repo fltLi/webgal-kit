@@ -25,11 +25,11 @@
   });
 
   /*
-   * 窗口形态随"有没有打开项目"切换: 开始界面用紧凑窗口, 打开项目后自动最大化。
-   * 主题**不在这里**落地, 由 `+layout.svelte` 一处负责。
+   * 回到开始界面时恢复紧凑窗口。打开项目的最大化在 `openProject()` 切换页面状态前完成,
+   * 避免编辑页先在旧尺寸下绘制。主题**不在这里**落地, 由 `+layout.svelte` 一处负责。
    */
   $effect(() => {
-    void applyWindowMode(Boolean(appStore.projectPath));
+    if (!appStore.projectPath) void applyWindowMode(false);
   });
 </script>
 
