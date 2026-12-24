@@ -117,18 +117,20 @@ pub struct LocalFileSystem;
 
 impl LocalFileSystem {
     fn local_path(uri: &str) -> PathBuf {
-        let uri_path = uri.strip_prefix("file://").unwrap_or(uri);
-        let mut path = percent_decode_str(uri_path)
+        let path = percent_decode_str(uri.strip_prefix("file://").unwrap_or(uri))
             .decode_utf8_lossy()
             .into_owned();
 
         #[cfg(windows)]
-        if path.as_bytes().first() == Some(&b'/')
-            && path.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic)
-            && path.as_bytes().get(2) == Some(&b':')
-        {
-            path.remove(0);
-        }
+        let path = match path.strip_prefix('/') {
+            Some(path)
+                if path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && path.as_bytes().get(1) == Some(&b':') =>
+            {
+                path
+            }
+            _ => path.as_str(),
+        };
 
         PathBuf::from(path)
     }
