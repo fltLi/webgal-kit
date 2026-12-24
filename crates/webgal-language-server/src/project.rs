@@ -12,12 +12,10 @@ use webgal_language_core::{
 };
 
 pub use fs::*;
-pub use initialize::*;
 pub use webgal_language_service::project::*; // 重新导出方便使用
 pub use workspace::*;
 
 mod fs;
-mod initialize;
 mod workspace;
 
 /// 扫描目录构建项目

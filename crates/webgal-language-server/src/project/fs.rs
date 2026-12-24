@@ -118,7 +118,9 @@ pub struct LocalFileSystem;
 impl LocalFileSystem {
     fn local_path(uri: &str) -> PathBuf {
         let uri_path = uri.strip_prefix("file://").unwrap_or(uri);
-        let mut path = percent_decode_str(uri_path).decode_utf8_lossy().into_owned();
+        let mut path = percent_decode_str(uri_path)
+            .decode_utf8_lossy()
+            .into_owned();
 
         #[cfg(windows)]
         if path.as_bytes().first() == Some(&b'/')

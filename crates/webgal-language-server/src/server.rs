@@ -29,8 +29,8 @@ use webgal_language_core::resource::ResourceKind;
 use webgal_language_service::{encode::*, service::*};
 
 use crate::project::{
-    DirEntry, FileSystem, FileSystemKind, GetProjectResult, Initializations, LocalFileSystem,
-    Project, Workspace, load_project,
+    DirEntry, FileSystem, FileSystemKind, GetProjectResult, LocalFileSystem, Project,
+    ProjectInitializations, Workspace, load_project,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -112,7 +112,7 @@ pub struct Backend {
     client: Client,
     file_system: Arc<dyn FileSystem + Send + Sync>, // 文件系统
     workspace: Arc<AsyncRwLock<Workspace>>,         // 管理的工作区
-    initializations: Arc<AsyncMutex<Initializations>>, // 正在加载的项目, 按项目根挂取消标志
+    initializations: Arc<AsyncMutex<ProjectInitializations>>, // 正在加载的项目, 按项目根挂取消标志
     open_ducuments: Arc<AsyncRwLock<HashSet<String>>>, // 编辑器活动文档
     diagnose_sender: Option<UnboundedSender<(String, Arc<RwLock<Project>>)>>, // 诊断服务通道
     /// 配置
