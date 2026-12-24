@@ -38,6 +38,14 @@ impl IdentTable {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.id.clear();
+        self.speaker.clear();
+        self.label.clear();
+        self.series.clear();
+        self.duration.clear();
+    }
+
     /// 记录一个场景的符号
     pub fn insert_scene(&mut self, scene: &Scene) {
         for SentenceInfo { sentence, .. } in scene.sentences() {

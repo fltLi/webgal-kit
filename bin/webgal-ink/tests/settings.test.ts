@@ -81,6 +81,11 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ gitDiffView: 'invalid' as never }).gitDiffView).toBe('sideBySide');
   });
 
+  it('读取旧设置时移除 LSP 文件访问方式', () => {
+    const settings = normalizeSettings({ lspFileSystem: 'protocol' });
+    expect(settings).not.toHaveProperty('lspFileSystem');
+  });
+
   it('视频导出参数会保存并在老数据上回落到默认值', () => {
     expect(normalizeSettings({}).videoExport).toEqual(defaultSettings.videoExport);
     expect(normalizeSettings({}).videoExport.bgmVolume).toBe('25');

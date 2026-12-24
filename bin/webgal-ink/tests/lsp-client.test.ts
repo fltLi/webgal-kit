@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 
 import { LspClient } from '../src/lsp/client';
+import { useAppStore } from '../src/state/store.svelte';
 
 /** 只实现客户端真正用到的那部分 WebSocket */
 class FakeSocket {
@@ -43,6 +44,11 @@ class FakeSocket {
   open(): void {
     this.readyState = FakeSocket.OPEN;
     this.onopen?.();
+  }
+
+  close(): void {
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
   }
 
   /** 服务端回一条消息 (LSP stdio 帧: Content-Length 头 + JSON 体) */
@@ -240,5 +246,11 @@ describe('LspClient 握手缓冲', () => {
     const reopened = reconnected.messages().filter((message) => message.method === 'textDocument/didOpen');
     expect(reopened).toHaveLength(1);
     expect((reopened[0].params as { textDocument: { text: string } }).textDocument.text).toBe('wait:2;');
+  });
+
+  it('启动后端时不传文件系统选项', async () => {
+    const client = new LspClient();
+    await connect(client);
+    expect(mocks.invoke).toHaveBeenCalledWith('start_server');
   });
 });

@@ -29,7 +29,8 @@ use webgal_language_core::resource::ResourceKind;
 use webgal_language_service::{encode::*, service::*};
 
 use crate::project::{
-    DirEntry, FileSystem, GetProjectResult, Initializations, Project, Workspace, load_project,
+    DirEntry, FileSystem, FileSystemKind, GetProjectResult, LocalFileSystem, Project,
+    ProjectInitializations, Workspace, load_project,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -37,7 +38,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// WebGAL 语言服务器后端构建配置
 ///
 /// 默认配置 [`Self::default`] 开启全部语言服务能力.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, WithSetters)]
+#[derive(Clone, WithSetters)]
 pub struct BackendBuilder {
     // 服务基本能力配置
     #[getset(set_with = "pub")]
@@ -68,6 +69,10 @@ pub struct BackendBuilder {
     diagnostic_delay: Duration, // 诊断批处理延时 (默认 500ms)
     #[getset(set_with = "pub")]
     diagnostic_timeout: Duration, // 每个项目的诊断生成的超时时间 (默认 10s)
+
+    // 文件访问
+    #[getset(set_with = "pub")]
+    file_system: FileSystemKind, // 使用的文件系统类型
 }
 
 impl BackendBuilder {
@@ -93,6 +98,7 @@ impl Default for BackendBuilder {
             rename_capability: true,
             diagnostic_delay: Duration::from_millis(500),
             diagnostic_timeout: Duration::from_secs(10),
+            file_system: FileSystemKind::default(),
         }
     }
 }
@@ -101,44 +107,12 @@ impl Default for BackendBuilder {
 ///
 /// 支持工作区多项目语言服务提供.
 /// 包括: 代码诊断, 语义高亮, 自动补全, 脚本格式化等功能.
-///
-/// # Requests
-/// 此服务器依赖以下自定义协议:
-///
-/// * `workspace/fs/stat` - 查询 URI 对应资源的类型和元数据.
-///   * 请求参数
-///     ```json
-///     { "uri": "file:///C:/game/scene/start.txt" }
-///     ```
-///   * 成功响应
-///     ```json
-///     { "type": "file", "size": 123, "mtime": 0, "ctime": 0 }
-///     ```
-///
-/// * `workspace/fs/readDirectory` - 读取 URI 对应目录的直接子项.
-///   * 请求参数
-///     ```json
-///     { "uri": "file:///C:/game/scene" }
-///     ```
-///   * 成功响应
-///     ```json
-///     [{ "uri": "file:///C:/game/scene/start.txt", "name": "start.txt", "type": "file" }]
-///     ```
-///
-/// * `workspace/fs/readFile` - 读取文件内容.
-///   * 请求参数
-///     ```json
-///     { "uri": "file:///C:/game/config.json", "encoding": "utf-8" }
-///     ```
-///   * 成功响应
-///     ```json
-///     { "content": "...", "encoding": "utf-8" }
-///     ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Backend {
     client: Client,
-    workspace: Arc<AsyncRwLock<Workspace>>,
-    initializations: Arc<AsyncMutex<Initializations>>, // 正在加载的项目, 按项目根挂取消标志
+    file_system: Arc<dyn FileSystem + Send + Sync>, // 文件系统
+    workspace: Arc<AsyncRwLock<Workspace>>,         // 管理的工作区
+    initializations: Arc<AsyncMutex<ProjectInitializations>>, // 正在加载的项目, 按项目根挂取消标志
     open_ducuments: Arc<AsyncRwLock<HashSet<String>>>, // 编辑器活动文档
     diagnose_sender: Option<UnboundedSender<(String, Arc<RwLock<Project>>)>>, // 诊断服务通道
     /// 配置
@@ -161,6 +135,11 @@ impl Backend {
     }
 
     fn with_options(client: Client, options: BackendBuilder) -> Self {
+        let file_system: Arc<dyn FileSystem + Send + Sync> = match options.file_system {
+            FileSystemKind::Protocol => Arc::new(client.clone()),
+            FileSystemKind::Local => Arc::new(LocalFileSystem),
+            FileSystemKind::Custom(ref fs) => fs.clone(),
+        };
         let workspace = Arc::new(AsyncRwLock::new(Workspace::new()));
         let diagnose_sender = options.diagnose_capability.then(|| {
             start_diagnostic_service(
@@ -172,6 +151,7 @@ impl Backend {
 
         Self {
             client,
+            file_system,
             workspace,
             initializations: Default::default(),
             open_ducuments: Default::default(),
@@ -187,7 +167,7 @@ impl Backend {
 
         let mut stack = vec![root.to_string()];
         while let Some(root) = stack.pop() {
-            let children = match self.client.read_dir(&root).await {
+            let children = match self.file_system.read_dir(&root).await {
                 Ok(v) => v,
                 Err(error) => {
                     errors.push(anyhow!("遍历目录 `{root}` 出错: {error}"));
@@ -239,12 +219,20 @@ impl Backend {
     ) -> anyhow::Result<()> {
         let Some(project) = load_project(
             project_path.to_string(),
-            self.client.clone(),
+            self.file_system.clone(),
             errors,
             cancel.clone(),
         )
         .await
         else {
+            if !cancel.load(AtomicOrdering::Acquire) {
+                let detail = errors
+                    .last()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "未知错误".to_string());
+                return Err(anyhow!("项目 `{project_path}` 初始化失败: {detail}"));
+            }
+
             debug!(project = %project_path, "Project initialization cancelled");
             errors.clear();
             return Ok(());
@@ -602,7 +590,7 @@ impl LanguageServer for Backend {
         };
 
         // 如果文件不存在于磁盘, 就移除映射
-        if let Ok(result) = self.client.exists(&path).await
+        if let Ok(result) = self.file_system.exists(&path).await
             && !result.exists_file()
         {
             if let Err(error) = spawn_blocking({

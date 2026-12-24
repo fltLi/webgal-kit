@@ -1,8 +1,12 @@
-//! 文件访问 (提供基于自定义语言服务扩展协议的默认实现)
+//! 文件访问 (提供基于 LSP 扩展协议和本地文件系统的默认实现)
 
-use anyhow::Result;
+use std::{io, path::PathBuf, sync::Arc};
+
+use anyhow::{Context, Result};
 use derive_more::{From, Into};
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
+use tokio::fs;
 use tower_lsp::{Client, lsp_types::request::Request};
 
 /// 支持文件访问的类型
@@ -20,6 +24,24 @@ pub trait FileSystem {
 
     /// 读取文件
     async fn read_to_string(&self, path: &str) -> Result<String>;
+}
+
+#[async_trait::async_trait]
+impl<T> FileSystem for Arc<T>
+where
+    T: FileSystem + Send + Sync + ?Sized,
+{
+    async fn exists(&self, path: &str) -> Result<ExistsResult> {
+        self.as_ref().exists(path).await
+    }
+
+    async fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
+        self.as_ref().read_dir(path).await
+    }
+
+    async fn read_to_string(&self, path: &str) -> Result<String> {
+        self.as_ref().read_to_string(path).await
+    }
 }
 
 /// 文件或目录存在性查询结果
@@ -75,6 +97,92 @@ impl DirEntry {
 
     pub fn into_directory(self) -> Option<String> {
         self.is_directory.then_some(self.name)
+    }
+}
+
+/// 文件系统类型
+#[derive(Clone, Default)]
+pub enum FileSystemKind {
+    #[default]
+    Protocol,
+    Local,
+    Custom(Arc<dyn FileSystem + Send + Sync>),
+}
+
+// -------- local --------
+
+/// 本地文件访问封装
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LocalFileSystem;
+
+impl LocalFileSystem {
+    fn local_path(uri: &str) -> PathBuf {
+        let path = percent_decode_str(uri.strip_prefix("file://").unwrap_or(uri))
+            .decode_utf8_lossy()
+            .into_owned();
+
+        #[cfg(windows)]
+        let path = match path.strip_prefix('/') {
+            Some(path)
+                if path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && path.as_bytes().get(1) == Some(&b':') =>
+            {
+                path
+            }
+            _ => path.as_str(),
+        };
+
+        PathBuf::from(path)
+    }
+}
+
+#[async_trait::async_trait]
+impl FileSystem for LocalFileSystem {
+    /// 查询文件或目录是否存在
+    async fn exists(&self, path: &str) -> Result<ExistsResult> {
+        match fs::metadata(Self::local_path(path)).await {
+            Ok(metadata) => Ok(ExistsResult {
+                exists: true,
+                is_directory: metadata.is_dir(),
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ExistsResult {
+                exists: false,
+                is_directory: false,
+            }),
+            Err(error) => Err(error).with_context(|| format!("无法访问本地路径 `{path}`")),
+        }
+    }
+
+    /// 读取目录
+    async fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
+        let mut entries = fs::read_dir(Self::local_path(path))
+            .await
+            .with_context(|| format!("无法读取本地目录 `{path}`"))?;
+        let mut result = Vec::new();
+
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .with_context(|| format!("无法读取本地目录 `{path}`"))?
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_directory = entry
+                .file_type()
+                .await
+                .with_context(|| format!("无法读取本地目录 `{path}` 下的 `{name}` 类型"))?
+                .is_dir();
+            result.push(DirEntry { name, is_directory });
+        }
+
+        result.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(result)
+    }
+
+    /// 读取文件
+    async fn read_to_string(&self, path: &str) -> Result<String> {
+        fs::read_to_string(Self::local_path(path))
+            .await
+            .with_context(|| format!("无法读取本地文件 `{path}`"))
     }
 }
 

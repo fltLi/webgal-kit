@@ -14,7 +14,7 @@ use tauri::State;
 use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 use tower_lsp::{LspService, Server};
-use webgal_language_server::server::BackendBuilder;
+use webgal_language_server::{project::FileSystemKind, server::BackendBuilder};
 use ws_stream_tungstenite::WsStream;
 
 #[derive(Debug, Default)]
@@ -33,7 +33,6 @@ pub async fn start_server(state: State<'_, LspState>) -> Result<u16, String> {
         .await
         .map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-
     let handle = tokio::spawn(async move {
         loop {
             let (stream, _addr) = match listener.accept().await {
@@ -53,7 +52,7 @@ pub async fn start_server(state: State<'_, LspState>) -> Result<u16, String> {
             };
 
             // 每个连接一个独立的 LSP 服务实例
-            let builder = BackendBuilder::default();
+            let builder = BackendBuilder::default().with_file_system(FileSystemKind::Local);
             let (service, socket) = LspService::new(move |client| builder.build(client));
 
             let (reader, writer) = tokio::io::split(WsStream::new(ws_stream));

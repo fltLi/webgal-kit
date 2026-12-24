@@ -2,7 +2,10 @@
 
 use std::{
     borrow::Cow,
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::{Result, anyhow};
@@ -148,6 +151,88 @@ pub fn canonicalize(path: &str) -> String {
     let path = decode_uri(path);
     let (root, path) = split_root(&path);
     join(root, path)
+}
+
+// -------- project init --------
+
+/// 正在进行的项目初始化任务
+///
+/// 每个任务在开始加载项目时登记一个取消标志, 结束后按 `Arc` 句柄移除自己那一项.
+/// 标志以 `Release` 置位, 读取方以 `Acquire` 检查.
+#[derive(Debug, Default)]
+pub struct ProjectInitializations {
+    folders: Folder<Arc<AtomicBool>>,
+}
+
+impl ProjectInitializations {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记一个项目初始化任务并返回其取消标志
+    ///
+    /// # Behavior
+    /// * 同一根已有任务时先置位旧标志, 避免旧任务继续往工作区插入项目.
+    /// * 祖先路径上已有任务时先置位旧标志, 再把该节点展开为目录.
+    pub fn begin(&mut self, root: &str) -> Arc<AtomicBool> {
+        let path = canonicalize(root);
+        let flag = Arc::new(AtomicBool::new(false));
+
+        match self.folders.entry(&path) {
+            Ok(Entry::Occupied(mut entry)) => {
+                let old = entry.insert(Node::Item(flag.clone()));
+                Self::cancel_node(&old);
+            }
+            Ok(Entry::Vacant(entry)) => {
+                entry.insert(Node::Item(flag.clone()));
+            }
+            Err((_, node)) => {
+                Self::cancel_node(node);
+                *node = Node::new_folder();
+                self.folders.insert(&path, Node::Item(flag.clone()));
+            }
+        }
+
+        flag
+    }
+
+    /// 取消根目录下全部项目初始化任务, 返回被取消的任务数量
+    ///
+    /// 标志与注册项一并回收; 任务结束时的 [`Self::finish`] 会因 `Arc` 不同而跳过.
+    pub fn cancel_under(&mut self, root: &str) -> usize {
+        let Some(node) = self.folders.remove(&canonicalize(root)) else {
+            return 0;
+        };
+        Self::cancel_node(&node)
+    }
+
+    /// 移除已结束任务登记的标志
+    ///
+    /// # Behavior
+    /// * 只有当前登记的仍是同一个 `Arc` 时才移除, 避免误删同路径的新任务.
+    pub fn finish(&mut self, root: &str, flag: &Arc<AtomicBool>) {
+        let path = canonicalize(root);
+        let is_current = self
+            .folders
+            .get(&path)
+            .and_then(Node::as_item)
+            .is_some_and(|current| Arc::ptr_eq(current, flag));
+        if is_current {
+            self.folders.remove(&path);
+        }
+    }
+
+    /// 置位节点及其子树中全部初始化标志, 返回数量
+    fn cancel_node(node: &Node<Arc<AtomicBool>>) -> usize {
+        let mut count = 0;
+        for (_, node) in node.iter_recursively() {
+            if let Node::Item(flag) = node {
+                flag.store(true, Ordering::Release);
+                count += 1;
+            }
+        }
+        count
+    }
 }
 
 #[cfg(test)]
@@ -308,5 +393,79 @@ mod tests {
 
         assert!(ws.get("file:///C:/root/proj1/scene/a.txt").is_none());
         assert!(ws.get("file:///C:/root/proj2/scene/b.txt").is_none());
+    }
+
+    // -------- project init --------
+
+    #[test]
+    fn cancel_under_cancels_sibling_tasks_only() {
+        let mut tasks = ProjectInitializations::new();
+        let first = tasks.begin("file:///C:/workspace/project1");
+        let second = tasks.begin("file:///C:/workspace/project2");
+        let other = tasks.begin("file:///D:/other");
+
+        assert_eq!(tasks.cancel_under("file:///C:/workspace"), 2);
+        assert!(first.load(Ordering::Acquire));
+        assert!(second.load(Ordering::Acquire));
+        assert!(!other.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn begin_parent_cancels_nested_task() {
+        let mut tasks = ProjectInitializations::new();
+        let child = tasks.begin("file:///C:/workspace/child");
+        let parent = tasks.begin("file:///C:/workspace");
+
+        assert!(child.load(Ordering::Acquire));
+        assert!(!parent.load(Ordering::Acquire));
+
+        // 子任务已被 begin 取消并回收, 只剩父任务.
+        assert_eq!(tasks.cancel_under("file:///C:/workspace"), 1);
+    }
+
+    #[test]
+    fn begin_child_cancels_ancestor_task() {
+        let mut tasks = ProjectInitializations::new();
+        let parent = tasks.begin("file:///C:/workspace");
+        let child = tasks.begin("file:///C:/workspace/child");
+
+        assert!(parent.load(Ordering::Acquire));
+        assert!(!child.load(Ordering::Acquire));
+
+        // 祖先任务已被 begin 取消并展开为目录, 只剩子任务.
+        assert_eq!(tasks.cancel_under("file:///C:/workspace"), 1);
+    }
+
+    #[test]
+    fn begin_same_root_cancels_previous_task() {
+        let mut tasks = ProjectInitializations::new();
+        let old = tasks.begin("file:///C:/workspace");
+        let new = tasks.begin("file:///C:/workspace");
+
+        assert!(old.load(Ordering::Acquire));
+        assert!(!new.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn finish_keeps_replacement_task() {
+        let mut tasks = ProjectInitializations::new();
+        let old = tasks.begin("file:///C:/workspace");
+        let new = tasks.begin("file:///C:/workspace");
+
+        tasks.finish("file:///C:/workspace", &old);
+        assert!(!new.load(Ordering::Acquire));
+
+        // 旧任务的 finish 没有删掉新任务的登记: 取消仍能命中.
+        assert_eq!(tasks.cancel_under("file:///C:/workspace"), 1);
+        assert!(new.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn finish_removes_current_task() {
+        let mut tasks = ProjectInitializations::new();
+        let flag = tasks.begin("file:///C:/workspace");
+        tasks.finish("file:///C:/workspace", &flag);
+
+        assert_eq!(tasks.cancel_under("file:///C:/workspace"), 0);
     }
 }

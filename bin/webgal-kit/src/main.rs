@@ -12,7 +12,6 @@
 //! 退出码约定: `0` 成功, `1` 检查未通过或任务失败, `2` 参数 / IO / 平台不支持.
 
 mod commands;
-mod local_fs;
 mod project;
 mod report;
 

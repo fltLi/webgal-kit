@@ -18,9 +18,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use webgal_language_server::project::{Project, load_project};
-
-use crate::local_fs::LocalFileSystem;
+use webgal_language_server::project::{LocalFileSystem, Project, load_project};
 
 /// 单个文件的目标类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

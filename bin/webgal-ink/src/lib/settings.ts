@@ -112,6 +112,8 @@ export interface Settings {
 interface LegacySettings {
   /** 旧的"全局 WebGAL 引擎目录", 已改为引擎列表 */
   enginePath?: string | null;
+  /** 旧的可选 LSP 文件访问方式; Ink 现在固定使用本地文件系统 */
+  lspFileSystem?: unknown;
   /** 旧的最近项目: 只有路径的字符串数组 */
   recentProjects?: unknown;
 }
@@ -182,14 +184,17 @@ export function saveSettings(settings: Settings): void {
  * 历史数据整理:
  * * `enginePath` (单个全局引擎目录) -> `engines` (列表), 名字取目录名, 版本留空;
  * * `recentProjects` 由 `string[]` 升级为带元数据的对象数组 (见 `normalizeRecentProjects`);
+ * * 删除旧的 `lspFileSystem` 设置; Ink 固定使用本地文件系统。
  * * 旧的 `videoExport.outputDirectory` 不再当作全局默认目录, 新策略默认跟随当前项目。
  */
 export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Settings {
   const engines = Array.isArray(raw.engines) ? raw.engines.filter(isEngineEntry) : [];
   const legacyPath = typeof raw.enginePath === 'string' ? raw.enginePath.trim() : '';
+  const settings = { ...raw };
+  delete settings.lspFileSystem;
   return {
     ...defaultSettings,
-    ...raw,
+    ...settings,
     // 枚举值要显式校验: 老数据里没有这个字段时上面的展开会原样带进来任意字符串
     diagnosticsView: raw.diagnosticsView === 'modal' ? 'modal' : 'dock',
     gitDiffView: raw.gitDiffView === 'inline' ? 'inline' : 'sideBySide',

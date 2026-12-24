@@ -22,6 +22,7 @@ import { baseName, joinPath, samePath } from './lib/paths';
 import { recentMetaOf, upsertRecentProject } from './lib/recentProjects';
 import { activeRestoredTabId, collectLocalTabs, loadSession, saveSession, sessionFromTabs } from './lib/session';
 import { toUri } from './lib/uri';
+import { applyWindowMode } from './lib/window';
 import { lspClient } from './lsp/client';
 import { disposeModel } from './lsp/monaco';
 import { disposeAllNovelTabs } from './novel/registry';
@@ -158,11 +159,12 @@ export function gameNameOf(config: GameConfigReadResult | null): string | null {
 /**
  * 打开项目。
  *
- * 顺序有讲究: 先装好 store 里的项目上下文 (界面据此渲染), 再起语言服务的工作区、绑定预览
- * 站点与 git 监听, 最后恢复上一次的选项卡 —— 恢复时会 didOpen 文档, 那时工作区必须已就绪。
+ * 顺序有讲究: 先并行读取配置并最大化窗口, 两者完成后再装好 store 里的项目上下文 (界面据此
+ * 渲染); 接着起语言服务的工作区、绑定预览站点与 git 监听, 最后恢复上一次的选项卡 —— 恢复时
+ * 会 didOpen 文档, 那时工作区必须已就绪。
  */
 export async function openProject(projectPath: string, name?: string | null): Promise<void> {
-  const config = await readProjectConfig(projectPath);
+  const [config] = await Promise.all([readProjectConfig(projectPath), applyWindowMode(true)]);
   const store = useAppStore.getState();
   store.setProject(projectPath, name ?? gameNameOf(config) ?? baseName(projectPath));
   /*

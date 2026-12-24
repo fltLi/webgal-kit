@@ -22,8 +22,28 @@ use tokio_util::compat::TokioAsyncReadCompatExt;
 use tower_lsp::{ClientSocket, LspService, Server};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
-use webgal_language_server::server::{Backend, BackendBuilder};
+use webgal_language_server::{
+    project::FileSystemKind,
+    server::{Backend, BackendBuilder},
+};
 use ws_stream_tungstenite::WsStream;
+
+/// LSP 后端使用的文件系统
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum FileSystemMode {
+    #[default]
+    Protocol,
+    Local,
+}
+
+impl From<FileSystemMode> for FileSystemKind {
+    fn from(mode: FileSystemMode) -> Self {
+        match mode {
+            FileSystemMode::Protocol => Self::Protocol,
+            FileSystemMode::Local => Self::Local,
+        }
+    }
+}
 
 /// 日志级别
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -119,6 +139,10 @@ pub struct LspArgs {
     #[arg(long)]
     pub disable_rename: bool,
 
+    /// 文件访问方式: protocol 使用客户端 workspace/fs 请求, local 直接访问本地文件系统
+    #[arg(long, value_enum, default_value = "protocol")]
+    pub file_system: FileSystemMode,
+
     /// 诊断批处理延迟 (毫秒)
     #[arg(long, default_value_t = 500)]
     pub diagnostic_delay: u64,
@@ -144,7 +168,8 @@ pub async fn run(args: LspArgs) -> Result<i32> {
         .with_format_capability(!args.disable_format)
         .with_rename_capability(!args.disable_rename)
         .with_diagnostic_delay(Duration::from_millis(args.diagnostic_delay))
-        .with_diagnostic_timeout(Duration::from_millis(args.diagnostic_timeout));
+        .with_diagnostic_timeout(Duration::from_millis(args.diagnostic_timeout))
+        .with_file_system(args.file_system.into());
 
     let (service, socket) = LspService::new(move |client| builder.build(client));
 
