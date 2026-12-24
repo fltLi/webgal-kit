@@ -248,25 +248,9 @@ describe('LspClient 握手缓冲', () => {
     expect((reopened[0].params as { textDocument: { text: string } }).textDocument.text).toBe('wait:2;');
   });
 
-  it('切换文件系统后重连并重新发送当前工作区', async () => {
-    useAppStore.getState().updateSettings({ lspFileSystem: 'protocol' });
+  it('启动后端时不传文件系统选项', async () => {
     const client = new LspClient();
-    const socket = await connect(client);
-    client.changeWorkspaceFolders(['C:\\project'], []);
-
-    vi.useFakeTimers();
-    await client.setFileSystemMode('local');
-    expect(mocks.invoke).toHaveBeenCalledWith('set_lsp_file_system', { fileSystem: 'local' });
-    expect(socket.readyState).toBe(FakeSocket.CLOSED);
-
-    await vi.advanceTimersByTimeAsync(1000);
-    vi.useRealTimers();
-    const reconnected = FakeSocket.instances[1];
-    reconnected.open();
-    reconnected.reply({ jsonrpc: '2.0', id: reconnected.messages()[0].id, result: { capabilities: {} } });
-    await tick();
-
-    expect(reconnected.methods()).toContain('workspace/didChangeWorkspaceFolders');
-    expect(useAppStore.getState().settings.lspFileSystem).toBe('local');
+    await connect(client);
+    expect(mocks.invoke).toHaveBeenCalledWith('start_server');
   });
 });

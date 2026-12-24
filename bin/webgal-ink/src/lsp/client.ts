@@ -5,15 +5,11 @@
 // 与后端 (`src-tauri/src/service/lsp.rs`) 的契约:
 // * 服务端 -> 客户端使用二进制帧 (ArrayBuffer/Blob), 需解码为文本;
 // * 文本同步为 FULL 模式: 每次 didChange 发送完整文档;
-// * `protocol` 文件系统模式下实现 `workspace/fs/stat`, `workspace/fs/readDirectory` 和
-//   `workspace/fs/readFile` 三个反向请求;
 // * 接受 `client/registerCapability` (服务端在 initialized 时注册文件监控)。
 
-import { setLspFileSystem, startLspServer } from '../commands/server';
-import { fs } from '../lib/fs';
+import { startLspServer } from '../commands/server';
 import { fromUri, toUri } from '../lib/uri';
 import { previewClient } from '../preview/client';
-import type { LspFileSystemMode } from '../lib/settings';
 import { useAppStore } from '../state/store.svelte';
 import { lspLanguageIdForPath } from './language';
 import { startWatching, stopWatching } from './watch';
@@ -158,7 +154,6 @@ export class LspClient {
   private requestHandlers = new Map<string, RequestHandler>();
   private diagnosticsListeners = new Set<(uri: string, diags: LspDiagnostic[]) => void>();
   private started = false;
-  private port: number | null = null;
   private initialized = false;
   /**
    * 握手 (initialize 往返 + initialized 通知) 是否已完成 —— 服务端在那之前不会处理任何请求
@@ -423,30 +418,6 @@ export class LspClient {
     const store = useAppStore.getState();
     store.setLspStatus('connecting');
 
-    // 反向 FS 请求: 协议资源统一使用规范 URI, 本地 FS 调用前才转换为路径。
-    this.onRequest('workspace/fs/stat', async (params) => {
-      const { uri } = params as { uri: string };
-      return fs.stat(fromUri(uri));
-    });
-    this.onRequest('workspace/fs/readDirectory', async (params) => {
-      const { uri } = params as { uri: string };
-      const entries = await fs.readDir(fromUri(uri));
-      return entries.map((entry) => ({
-        uri: `${uri.replace(/\/$/, '')}/${encodeURIComponent(entry.name)}`,
-        name: entry.name,
-        type: entry.isDirectory ? 'directory' : 'file',
-      }));
-    });
-    this.onRequest('workspace/fs/readFile', async (params) => {
-      const { uri, encoding } = params as { uri: string; encoding?: 'utf-8' | 'base64' };
-      if (encoding === 'base64') {
-        const bytes = await fs.readBytes(fromUri(uri));
-        let binary = '';
-        for (const byte of bytes) binary += String.fromCharCode(byte);
-        return { content: btoa(binary), encoding: 'base64' };
-      }
-      return { content: await fs.readText(fromUri(uri)), encoding: 'utf-8' };
-    });
     this.onRequest('client/registerCapability', (params) => {
       this.handleRegisterCapability(params);
       return null;
@@ -459,13 +430,7 @@ export class LspClient {
 
     let port: number;
     try {
-      const requestedFileSystem = store.settings.lspFileSystem;
-      port = await startLspServer(requestedFileSystem);
-      this.port = port;
-      const currentFileSystem = useAppStore.getState().settings.lspFileSystem;
-      if (currentFileSystem !== requestedFileSystem) {
-        await setLspFileSystem(currentFileSystem);
-      }
+      port = await startLspServer();
     } catch (e) {
       store.setLspStatus('error', String(e));
       // 连接根本没起来: 缓冲里的请求必须当场结算, 否则调用方永远等不到结果 (它们原本
@@ -477,24 +442,6 @@ export class LspClient {
     }
 
     await this.connect(port);
-  }
-
-  async setFileSystemMode(fileSystem: LspFileSystemMode): Promise<void> {
-    const store = useAppStore.getState();
-    if (store.settings.lspFileSystem === fileSystem) return;
-
-    if (this.port !== null) await setLspFileSystem(fileSystem);
-    useAppStore.getState().updateSettings({ lspFileSystem: fileSystem });
-
-    const socket = this.socket;
-    if (
-      this.port !== null &&
-      socket &&
-      socket.readyState !== WebSocket.CLOSED &&
-      socket.readyState !== WebSocket.CLOSING
-    ) {
-      socket.close(1000, 'LSP file system changed');
-    }
   }
 
   private connect(port: number): Promise<void> {

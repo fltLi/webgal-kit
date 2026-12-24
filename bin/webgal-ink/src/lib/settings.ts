@@ -18,9 +18,6 @@ export type DiagnosticsView = 'modal' | 'dock';
 /** Git 差异选项卡的呈现方式。 */
 export type GitDiffView = 'inline' | 'sideBySide';
 
-/** LSP 文件访问: 通过客户端协议访问或由后端直接访问本地磁盘。 */
-export type LspFileSystemMode = 'protocol' | 'local';
-
 /** 已添加的 WebGAL 模板 (引用式: 记录磁盘路径, 不复制)。 */
 export interface TemplateEntry {
   id: string;
@@ -100,8 +97,6 @@ export interface Settings {
   diagnosticsView: DiagnosticsView;
   /** Git 差异选项卡内联或并排显示 */
   gitDiffView: GitDiffView;
-  /** 语言服务文件访问方式 */
-  lspFileSystem: LspFileSystemMode;
   /** 视频导出的上次参数。 */
   videoExport: VideoExportPreferences;
 }
@@ -110,6 +105,8 @@ export interface Settings {
 interface LegacySettings {
   /** 旧的"全局 WebGAL 引擎目录", 已改为引擎列表 */
   enginePath?: string | null;
+  /** 旧的可选 LSP 文件访问方式; Ink 现在固定使用本地文件系统 */
+  lspFileSystem?: unknown;
   /** 旧的最近项目: 只有路径的字符串数组 */
   recentProjects?: unknown;
 }
@@ -130,7 +127,6 @@ export const defaultSettings: Settings = {
   editorMinimap: false,
   diagnosticsView: 'dock',
   gitDiffView: 'sideBySide',
-  lspFileSystem: 'local',
   videoExport: {
     resolution: '1080',
     fps: '30',
@@ -175,20 +171,22 @@ export function saveSettings(settings: Settings): void {
 /**
  * 把任意历史数据整理成当前形状的设置。
  *
- * 两处迁移:
+ * 兼容处理:
  * * `enginePath` (单个全局引擎目录) -> `engines` (列表), 名字取目录名, 版本留空;
  * * `recentProjects` 由 `string[]` 升级为带元数据的对象数组 (见 `normalizeRecentProjects`)。
+ * * 删除旧的 `lspFileSystem` 设置; Ink 固定使用本地文件系统。
  */
 export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Settings {
   const engines = Array.isArray(raw.engines) ? raw.engines.filter(isEngineEntry) : [];
   const legacyPath = typeof raw.enginePath === 'string' ? raw.enginePath.trim() : '';
+  const settings = { ...raw };
+  delete settings.lspFileSystem;
   return {
     ...defaultSettings,
-    ...raw,
+    ...settings,
     // 枚举值要显式校验: 老数据里没有这个字段时上面的展开会原样带进来任意字符串
     diagnosticsView: raw.diagnosticsView === 'modal' ? 'modal' : 'dock',
     gitDiffView: raw.gitDiffView === 'inline' ? 'inline' : 'sideBySide',
-    lspFileSystem: raw.lspFileSystem === 'protocol' ? 'protocol' : 'local',
     engines: engines.length === 0 && legacyPath ? [legacyEngineEntry(legacyPath)] : engines,
     recentProjects: normalizeRecentProjects(raw.recentProjects),
     templates: Array.isArray(raw.templates) ? raw.templates.filter(isTemplateEntry) : [],
