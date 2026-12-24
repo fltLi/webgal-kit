@@ -158,6 +158,67 @@ fn bloom_adds_glow_outside_the_figure() {
 }
 
 #[test]
+fn adjustment_color_multiplies_only_once() {
+    // 色调是 Adjustment 滤镜的工作; 绘制层再乘一次会让颜色平方变暗。
+    let project = project_with([128, 128, 128, 255], Some([255, 255, 255, 255]));
+    let transform = Transform {
+        color_r: 128.0 / 255.0,
+        ..Transform::default()
+    };
+    let Some(frame) = pixel_frame(&project, transform, FxaaMode::Standard) else {
+        return;
+    };
+    require_pixel(&frame, WIDTH / 2, HEIGHT / 2, [128, 255, 255, 255], 2);
+    require_pixel(&frame, 2, 2, [128, 128, 128, 255], 2);
+}
+
+#[test]
+fn bevel_light_is_bloomed_because_bevel_runs_before_bloom() {
+    // 引擎按优先级先倒角再泛光: 只有倒角高光过阈值, 泛光把光晕带到立绘外侧。
+    let project = project_with([128, 128, 128, 255], Some([100, 100, 100, 255]));
+    let transform = Transform {
+        bevel: 1.0,
+        bevel_thickness: 4.0,
+        bevel_rotation: 0.0,
+        bloom: 1.0,
+        bloom_threshold: 0.5,
+        bloom_blur: 4.0,
+        bloom_brightness: 1.0,
+        ..Transform::default()
+    };
+    let Some(frame) = pixel_frame(&project, transform, FxaaMode::Standard) else {
+        return;
+    };
+    require_channel_range(&frame, 36, HEIGHT / 2, 250, 255);
+    require_channel_range(&frame, 28, HEIGHT / 2, 140, 175);
+    require_channel_range(&frame, 32, HEIGHT / 2, 165, 195);
+    require_pixel(&frame, 2, 2, [128, 128, 128, 255], 2);
+}
+
+#[test]
+fn bevel_softness_spreads_the_light_edge() {
+    let project = project_with([128, 128, 128, 255], Some([100, 100, 100, 255]));
+    let bevel = |bevel_softness| Transform {
+        bevel: 1.0,
+        bevel_thickness: 8.0,
+        bevel_rotation: 0.0,
+        bevel_softness,
+        ..Transform::default()
+    };
+    let Some(hard) = pixel_frame(&project, bevel(0.0), FxaaMode::Standard) else {
+        return;
+    };
+    let Some(soft) = pixel_frame(&project, bevel(0.8), FxaaMode::Standard) else {
+        return;
+    };
+    require_channel_range(&hard, 41, HEIGHT / 2, 250, 255);
+    require_pixel(&hard, 44, HEIGHT / 2, [100, 100, 100, 255], 3);
+    require_channel_range(&soft, 41, HEIGHT / 2, 180, 235);
+    require_channel_range(&soft, 44, HEIGHT / 2, 115, 150);
+    require_pixel(&soft, WIDTH / 2, HEIGHT / 2, [100, 100, 100, 255], 2);
+}
+
+#[test]
 fn old_film_noises_only_the_figure() {
     // 默认参数 (seed=0): 白色立绘被压暗到 200-235, 背景不受影响。
     let project = project_with([128, 128, 128, 255], Some([255, 255, 255, 255]));

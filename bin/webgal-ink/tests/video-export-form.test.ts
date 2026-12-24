@@ -111,10 +111,10 @@ describe('buildExportOptions', () => {
 });
 
 describe('buildExportPreferences', () => {
-  it('落盘前夹值并 trim 目录', () => {
+  it('落盘前夹值', () => {
     const preferences = buildExportPreferences(
       form({ fpsText: '999', autoSpeedText: '300', bgmVolumeText: '150', textSpeedText: '12.6' }),
-      { lockStartScene: true, outputDirectory: '  D:/exports  ' }
+      { lockStartScene: true }
     );
     expect(preferences).toMatchObject({
       resolution: '1080',
@@ -133,14 +133,13 @@ describe('buildExportPreferences', () => {
       includeUi: true,
       fxaa: 'smaa',
       lockStartScene: true,
-      outputDirectory: 'D:/exports',
     });
   });
 
   it('复选框与内容原样落盘', () => {
     const preferences = buildExportPreferences(
       form({ contentMode: 'audio', includeStage: false, includeUi: false, enableFilters: false }),
-      { lockStartScene: false, outputDirectory: '' }
+      { lockStartScene: false }
     );
     expect(preferences.content).toBe('audio');
     expect(preferences.includeStage).toBe(false);

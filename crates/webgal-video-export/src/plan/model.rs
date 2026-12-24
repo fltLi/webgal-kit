@@ -61,6 +61,9 @@ pub struct Meta {
     /// 关闭舞台滤镜。
     #[serde(default)]
     pub disable_filters: bool,
+    /// 播放倍速; 渲染器据此同步缩放 intro 的固定时长动画。
+    #[serde(default = "default_one_f32")]
+    pub playback_speed: f32,
 }
 
 fn default_one_f32() -> f32 {
@@ -86,6 +89,7 @@ impl Default for Meta {
             ui: true,
             font_scale: 1.0,
             disable_filters: false,
+            playback_speed: 1.0,
         }
     }
 }

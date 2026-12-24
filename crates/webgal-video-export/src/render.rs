@@ -501,6 +501,9 @@ fn resolve_transform(patch: &PlanTransform) -> Transform {
     if let Some(value) = patch.bevel_rotation {
         result.bevel_rotation = finite_or(value, 0.0);
     }
+    if let Some(value) = patch.bevel_softness {
+        result.bevel_softness = clamp_finite(value, 0.0, 1.0, 0.0);
+    }
     if let Some(value) = patch.bevel_red {
         result.bevel_r = clamp_finite(f32::from(value) / 255.0, 0.0, 1.0, 1.0);
     }
@@ -539,6 +542,11 @@ fn scene_from_plan(plan: &Plan) -> Scene {
         // 旧 C ABI 在 set_meta 里夹 0.1..4 (非有限值回退 1.0); 这里补回同一约束。
         font_scale: clamp_finite(plan.meta.font_scale, 0.1, 4.0, 1.0),
         disable_filters: plan.meta.disable_filters,
+        playback_speed: if plan.meta.playback_speed.is_finite() && plan.meta.playback_speed > 0.0 {
+            plan.meta.playback_speed
+        } else {
+            1.0
+        },
     };
     Scene {
         meta,
@@ -886,6 +894,7 @@ mod tests {
             bloom_threshold: Some(3.0),
             bloom_brightness: Some(9.0),
             bevel: Some(3.0),
+            bevel_softness: Some(3.0),
             shockwave: Some(5.0),
             ..PlanTransform::default()
         };
@@ -899,6 +908,7 @@ mod tests {
         assert_eq!(transform.bloom_threshold, 1.0);
         assert_eq!(transform.bloom_brightness, 4.0);
         assert_eq!(transform.bevel, 1.0);
+        assert_eq!(transform.bevel_softness, 1.0, "bevelSoftness 夹到 0..1");
         assert_eq!(transform.shockwave, 1.0);
     }
 

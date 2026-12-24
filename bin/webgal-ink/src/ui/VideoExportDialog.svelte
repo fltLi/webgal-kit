@@ -30,7 +30,6 @@
     videoExportErrorText,
     videoExportLogPath,
     videoExportPreflight,
-    videoExportStatus,
     videoProjectInfo,
     videoRoutePreview,
     type RouteNode,
@@ -38,7 +37,6 @@
     type VideoExportPreflight,
     type VideoExportProgress,
     type VideoExportPreview,
-    type VideoExportStatus,
     type VideoExportWarning,
     type VideoExportWarnings,
   } from '../commands/videoExport';
@@ -75,7 +73,7 @@
 
   const ENCODER_OPTIONS = [
     { value: 'auto', label: '自动' },
-    { value: 'ffmpeg', label: 'Ffmpeg' },
+    { value: 'ffmpeg', label: 'FFmpeg' },
   ];
 
   const FXAA_OPTIONS = [
@@ -113,7 +111,6 @@
   let startScene = $state('start.txt');
   let defaultStartScene = $state('start.txt');
   let lockStartScene = $state(stored.lockStartScene);
-  let status = $state<VideoExportStatus | null>(null);
   let route = $state<RouteNode[]>([]);
   /** 路线是否走到终点; 没走完时导出会在 stopReason 处停下, 点导出前就该告诉用户。 */
   let routeComplete = $state(true);
@@ -139,7 +136,7 @@
   const warningSummary = $derived(summarizeWarnings(warnings, 5));
   let notice = $state('');
 
-  let outputDirectory = $state(stored.outputDirectory);
+  let outputDirectory = $state('');
   let outputName = $state('');
   let outputNameEdited = $state(false);
   let outputExists = $state(false);
@@ -222,7 +219,6 @@
   /** 设置页的问题摘要: 字段 / 预检 / 警告 / 操作失败分开统计。 */
   const issues = $derived(
     deriveExportIssues({
-      supported: status?.supported === true,
       formReady,
       outputDirectory,
       outputName,
@@ -237,15 +233,13 @@
   const canExport = $derived(!busy && issues.ready);
   /** 预检失败时只有字段都填好才允许「仍然导出」; 字段问题不绕过。 */
   const fieldsReady = $derived(!issues.fields.directory && !issues.fields.name && !issues.fields.layers);
-  const canOverride = $derived(Boolean(status?.supported) && formReady && fieldsReady && !busy);
+  const canOverride = $derived(formReady && fieldsReady && !busy);
   const primaryEnabled = $derived(preflightError ? canOverride : canExport);
   /** 顶部是否真的有状态条; 字段问题只走内联, 不算。 */
   const hasBanners = $derived(issues.blocking.length > 0 || warnings.length > 0 || operationErrors.length > 0);
 
   /** 主按钮禁用时给一条可读原因, 别让用户对着灰按钮猜。 */
   const exportDisabledReason = $derived.by(() => {
-    if (!status) return formReady ? '无法读取项目信息' : '正在读取项目信息…';
-    if (!status.supported) return '当前构建不支持视频导出';
     if (!formReady) return '正在读取项目信息…';
     if (issues.fields.directory) return issues.fields.directory;
     if (issues.fields.name) return issues.fields.name;
@@ -404,7 +398,7 @@
 
   /** 当前对话框里的导出参数快照; 设置落盘用这一份口径。 */
   function currentPreferences(): VideoExportPreferences {
-    return buildExportPreferences(formValues(), { lockStartScene, outputDirectory });
+    return buildExportPreferences(formValues(), { lockStartScene });
   }
 
   /**
@@ -439,7 +433,7 @@
   $effect(() => {
     // 「重试预检」通过自增这个令牌重新排队；这里读取它建立依赖。
     void preflightRetry;
-    if (!projectPath || phase !== 'idle' || status?.supported !== true) return;
+    if (!projectPath || phase !== 'idle') return;
     const source = projectPath;
     const scene = startScene;
     const options = currentOptions();
@@ -474,7 +468,7 @@
    * 成功、进入导出或关闭对话框时停。
    */
   $effect(() => {
-    if (phase !== 'idle' || !preflightError || status?.supported !== true) return;
+    if (phase !== 'idle' || !preflightError) return;
     const id = setInterval(() => {
       preflightRetry += 1;
     }, 2000);
@@ -536,8 +530,8 @@
     );
 
     if (projectPath) {
-      // 上次选过目录就沿用; 没选过才跟随项目目录。
-      if (!outputDirectory.trim()) outputDirectory = projectPath;
+      const location = appStore.settings.videoExportLocation;
+      outputDirectory = location.mode === 'custom' ? location.directory : projectPath;
       void refresh();
     }
     void refreshLogPath();
@@ -560,7 +554,7 @@
   async function refresh(): Promise<void> {
     if (!projectPath) return;
     try {
-      const [info, exportStatus] = await Promise.all([videoProjectInfo(projectPath), videoExportStatus()]);
+      const info = await videoProjectInfo(projectPath);
       scenes = info.scenes;
       defaultStartScene = info.startScene || 'start.txt';
       startScene = lockStartScene ? sceneForCurrentEditor(info.scenes, defaultStartScene) : defaultStartScene;
@@ -570,7 +564,6 @@
         stageWidth = info.stageWidth;
         stageHeight = info.stageHeight;
       }
-      status = exportStatus;
       await updateAutomaticOutputName(startScene);
       await refreshRoute();
     } catch (error) {
@@ -918,9 +911,6 @@
             </StatusBanner>
           {/if}
         </div>
-      {/if}
-      {#if status && !status.supported}
-        <p class="muted">视频导出目前仅支持 Windows。</p>
       {/if}
       {#if notice}
         <p class="muted">{notice}</p>

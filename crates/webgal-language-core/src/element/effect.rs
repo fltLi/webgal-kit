@@ -499,6 +499,7 @@ pub struct Transform {
     pub bevel: Option<f32>,
     pub bevel_thickness: Option<u8>,
     pub bevel_rotation: Option<f32>,
+    pub bevel_softness: Option<f32>,
     pub bevel_red: Option<u8>,
     pub bevel_green: Option<u8>,
     pub bevel_blue: Option<u8>,
@@ -544,6 +545,7 @@ impl Transform {
             bevel: Some(0.),
             bevel_thickness: Some(0),
             bevel_rotation: Some(0.),
+            bevel_softness: Some(0.),
             bevel_red: Some(255),
             bevel_green: Some(255),
             bevel_blue: Some(255),
@@ -614,6 +616,11 @@ impl Transform {
             {
                 errors.push(anyhow::anyhow!("`bevel` 参数出界, 其范围是 [0, +inf)"));
             }
+            if let Some(bevel_softness) = self.bevel_softness
+                && !(0. ..=1.).contains(&bevel_softness)
+            {
+                errors.push(anyhow::anyhow!("`bevelSoftness` 参数出界, 其范围是 [0, 1]"));
+            }
             if let Some(radius_alpha) = self.radius_alpha
                 && !(0. ..=1.).contains(&radius_alpha)
             {
@@ -648,6 +655,7 @@ impl Transform {
         merge_option!(self.bevel, other.bevel);
         merge_option!(self.bevel_thickness, other.bevel_thickness);
         merge_option!(self.bevel_rotation, other.bevel_rotation);
+        merge_option!(self.bevel_softness, other.bevel_softness);
         merge_option!(self.bevel_red, other.bevel_red);
         merge_option!(self.bevel_green, other.bevel_green);
         merge_option!(self.bevel_blue, other.bevel_blue);
@@ -698,7 +706,8 @@ impl ToJsonSchema for Transform {
             // 倒角滤镜
             "bevel":          number "倒角透明度 [0, 1]",
             "bevelThickness": number "倒角厚度 [0..+inf)",
-            "bevelRotation":  number "倒角旋转 (rad)",
+            "bevelRotation":  number "倒角旋转 (deg)",
+            "bevelSoftness":  number "倒角柔化 [0, 1]",
             "bevelRed":       number "倒角红色分量 [0..256)",
             "bevelGreen":     number "倒角绿色分量 [0..256)",
             "bevelBlue":      number "倒角蓝色分量 [0..256)",

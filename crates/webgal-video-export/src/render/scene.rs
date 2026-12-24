@@ -33,6 +33,8 @@ pub struct Meta {
     pub font_scale: f32,
     /// 关闭舞台滤镜。
     pub disable_filters: bool,
+    /// 播放倍速; 时间线已按它缩放, 固定秒数的动画也按它提速。
+    pub playback_speed: f32,
 }
 
 impl Default for Meta {
@@ -49,6 +51,7 @@ impl Default for Meta {
             ui: true,
             font_scale: 1.0,
             disable_filters: false,
+            playback_speed: 1.0,
         }
     }
 }
@@ -77,6 +80,7 @@ pub struct Transform {
     pub bevel: f32,
     pub bevel_thickness: f32,
     pub bevel_rotation: f32,
+    pub bevel_softness: f32,
     pub bevel_r: f32,
     pub bevel_g: f32,
     pub bevel_b: f32,
@@ -114,6 +118,7 @@ impl Default for Transform {
             bevel: 0.0,
             bevel_thickness: 0.0,
             bevel_rotation: 0.0,
+            bevel_softness: 0.0,
             bevel_r: 1.0,
             bevel_g: 1.0,
             bevel_b: 1.0,

@@ -67,8 +67,13 @@ export interface VideoExportPreferences {
   fxaa: string;
   /** 起始场景是否跟随编辑器当前打开的场景; false 时用项目默认起始场景。 */
   lockStartScene: boolean;
-  /** 上次选择的导出目录; 空串表示"跟随项目目录"。 */
-  outputDirectory: string;
+}
+
+export interface VideoExportLocationPreferences {
+  /** 默认导出目录策略: 跟随当前项目或使用固定目录。 */
+  mode: 'project' | 'custom';
+  /** 固定导出目录; 切换到"跟随项目"时保留以便之后切回。 */
+  directory: string;
 }
 
 export interface Settings {
@@ -99,6 +104,8 @@ export interface Settings {
   gitDiffView: GitDiffView;
   /** 视频导出的上次参数。 */
   videoExport: VideoExportPreferences;
+  /** 视频导出的默认目录策略; 与导出表单参数分开保存。 */
+  videoExportLocation: VideoExportLocationPreferences;
 }
 
 /** v0.5.1 及以前的设置形状, 只用于读取老数据。 */
@@ -146,7 +153,10 @@ export const defaultSettings: Settings = {
     // SMAA 是保边与成本之间最平衡的一档: 比 FXAA 边缘干净, 又不像 SSAA 那样按 4 倍显存渲染。
     fxaa: 'smaa',
     lockStartScene: true,
-    outputDirectory: '',
+  },
+  videoExportLocation: {
+    mode: 'project',
+    directory: '',
   },
 };
 
@@ -171,10 +181,11 @@ export function saveSettings(settings: Settings): void {
 /**
  * 把任意历史数据整理成当前形状的设置。
  *
- * 兼容处理:
+ * 历史数据整理:
  * * `enginePath` (单个全局引擎目录) -> `engines` (列表), 名字取目录名, 版本留空;
- * * `recentProjects` 由 `string[]` 升级为带元数据的对象数组 (见 `normalizeRecentProjects`)。
+ * * `recentProjects` 由 `string[]` 升级为带元数据的对象数组 (见 `normalizeRecentProjects`);
  * * 删除旧的 `lspFileSystem` 设置; Ink 固定使用本地文件系统。
+ * * 旧的 `videoExport.outputDirectory` 不再当作全局默认目录, 新策略默认跟随当前项目。
  */
 export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Settings {
   const engines = Array.isArray(raw.engines) ? raw.engines.filter(isEngineEntry) : [];
@@ -191,6 +202,7 @@ export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Sett
     recentProjects: normalizeRecentProjects(raw.recentProjects),
     templates: Array.isArray(raw.templates) ? raw.templates.filter(isTemplateEntry) : [],
     videoExport: normalizeVideoExport(raw.videoExport),
+    videoExportLocation: normalizeVideoExportLocation(raw.videoExportLocation),
   };
 }
 
@@ -239,8 +251,18 @@ function normalizeVideoExport(raw: unknown): VideoExportPreferences {
     includeUi: flag(value.includeUi, defaults.includeUi),
     fxaa: text(value.fxaa, defaults.fxaa, ['off', 'standard', 'fast', 'ssaa2', 'msaa4', 'smaa']),
     lockStartScene: flag(value.lockStartScene, defaults.lockStartScene),
-    // 目录不做白名单校验: 它可以是任意绝对路径, 只要求是字符串并在有值时用原文。
-    outputDirectory: typeof value.outputDirectory === 'string' ? value.outputDirectory : defaults.outputDirectory,
+  };
+}
+
+function normalizeVideoExportLocation(raw: unknown): VideoExportLocationPreferences {
+  const defaults = defaultSettings.videoExportLocation;
+  if (!raw || typeof raw !== 'object') return { ...defaults };
+  const value = raw as Partial<VideoExportLocationPreferences>;
+  // 目录不做白名单校验: 它可以是任意绝对路径, 只要求是字符串并在有值时用原文。
+  const directory = typeof value.directory === 'string' ? value.directory : defaults.directory;
+  return {
+    mode: value.mode === 'custom' && directory.trim() ? 'custom' : 'project',
+    directory,
   };
 }
 

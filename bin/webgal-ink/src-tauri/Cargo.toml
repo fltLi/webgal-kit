@@ -14,16 +14,12 @@ homepage.workspace = true
 name = "webgal_ink_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-[features]
-default = ["video-export"]
-video-export = ["dep:webgal-video-export"] # 视频导出
-
 [dependencies]
 webgal-language-core = { workspace = true, features = ["serde"] }
 webgal-language-server.workspace = true
 webgal-language-service.workspace = true
 webgal-snapshot.workspace = true
-webgal-video-export = { workspace = true, optional = true }
+webgal-video-export.workspace = true
 
 thiserror.workspace = true
 

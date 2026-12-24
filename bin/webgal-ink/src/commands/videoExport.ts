@@ -71,11 +71,15 @@ export function isVideoExportCancelled(error: unknown): boolean {
 }
 
 export interface VideoExportStatus {
-  /** 当前构建是否链接了渲染器。 */
-  supported: boolean;
-  /** 是否已导入 Live2DCubismCore.dll。 */
+  /** 是否已导入当前平台的 Live2D Core 动态库。 */
   live2dCore: boolean;
   live2dPath: string | null;
+}
+
+export interface FfmpegEnvironmentStatus {
+  available: boolean;
+  version: string | null;
+  error: string | null;
 }
 
 export interface VideoProjectInfo {
@@ -186,6 +190,10 @@ export function videoExportPreflight(
 
 export function videoExportStatus(): Promise<VideoExportStatus> {
   return invoke<VideoExportStatus>('video_export_status');
+}
+
+export function videoExportFfmpegStatus(): Promise<FfmpegEnvironmentStatus> {
+  return invoke<FfmpegEnvironmentStatus>('video_export_ffmpeg_status');
 }
 
 /** 导出日志的固定路径; 未启用视频导出时为 null。 */

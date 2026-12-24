@@ -60,9 +60,8 @@
 编辑器前端按职责分目录：`routes/` 装配、`state/` 全局状态、`ui/` 自绘组件、`commands/` 后端调用封装、
 `lib/` 无 UI 基础设施、`lsp/` 语言服务客户端、`editor/` 编辑行为，其余按领域命名。
 
-视频导出：`webgal-ink` 的 `video-export` 特性或 `kit video` → `webgal-video-export` →
-wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linux 共用同一实现；
-关闭 `video-export` 特性时走 `service/video_export_stub.rs` 的同签名占位。
+视频导出：`webgal-ink` 或 `kit video` → `webgal-video-export` →
+wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linux 共用同一实现。
 
 发布产物只有 `ink-*`（桌面安装包）与 `kit-*`（命令行二进制），由 `.github/workflows/release.yml`
 按 `linux-x86_64` / `windows-x86_64` / `macos-x86_64` / `macos-aarch64` 生成。
@@ -102,7 +101,6 @@ bun run rust:fmt:check / rust:clippy / rust:test   # workspace 除 webgal-ink
 bun run ink:clippy                                 # 需要 dist 与系统依赖
 
 cargo check -p webgal-ink                          # 只查编辑器后端
-cargo check -p webgal-ink --no-default-features    # 关闭视频导出（stub 路径）
 cargo test -p webgal-kit                           # 含集成测试（真实调用二进制）
 cargo test -p webgal-video-export                  # 含 GPU 渲染 / 编码测试
 cargo test -p webgal-video-export --test render_export -- --nocapture   # 真实 GPU 导出；CI 设

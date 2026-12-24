@@ -5,7 +5,7 @@
 //! 4 种特效各带前景/背景两层参数与贴图帧表, 这里只产出设计坐标 (2560x1440, y 向下)
 //! 下的四边形; 贴图与绘制由 SceneRenderer 负责。每颗粒子的随机量只由 (特效, 层, 序号)
 //! 决定, 位置是时间的解析函数, 所以同一时刻的渲染结果可复现; 随机数按固定顺序抽取,
-//! 增删一次抽取会改变同帧所有粒子的外观。
+//! 增删一次抽取会改变该特效同层粒子的外观。容器 angle 与引擎一致同时旋转粒子位置与贴图朝向。
 
 use crate::render::scene::{ParticleKind, ParticleSegment};
 
@@ -198,28 +198,42 @@ pub fn build(segments: &[ParticleSegment], t_us: u64, foreground: bool) -> Vec<P
         let angle = layer.angle_deg * tau / 360.0;
         let cos_angle = angle.cos();
         let sin_angle = angle.sin();
+        // 引擎的粒子容器先按旋转后的屏幕外接矩形铺开, 再整体旋转 angle。
+        let stage_w = DESIGN_W * cos_angle.abs() + DESIGN_H * sin_angle.abs();
+        let stage_h = DESIGN_W * sin_angle.abs() + DESIGN_H * cos_angle.abs();
         let texture_w = style.frame_w * style.frames as f32;
         let frame_w = style.frame_w;
         let frame_h = style.frame_h;
-        let span_x = DESIGN_W + 2.0 * frame_w;
-        let span_y = DESIGN_H + 2.0 * frame_h;
         let cherry = matches!(segment.kind, ParticleKind::CherryBlossoms);
+        let rain = matches!(segment.kind, ParticleKind::Rain);
 
         for index in 0..layer.count {
             let mut rng = 0x5EED_0000_u64
                 ^ (kind_index as u64 * 7919
                     + if foreground { 1 } else { 2 } * 104_729
                     + u64::from(index));
-            // 随机数按固定顺序抽取: 樱花分支用不到的 vy/vx 也先抽走, 保证分支改动
-            // 不会移动其它粒子的取值。
+            // 每颗粒子独立取数; 雨滴没有横向速度, 只有雪花会缓慢自转。
             let scale = layer.scale * range(&mut rng, 0.5, 1.0);
-            let start_x = unit(&mut rng) * DESIGN_W;
-            let start_y = unit(&mut rng) * DESIGN_H;
+            let start_x = unit(&mut rng) * stage_w;
+            let start_y = unit(&mut rng) * stage_h;
             let alpha = range(&mut rng, layer.alpha_min, layer.alpha_max);
             let vy = range(&mut rng, 0.8, 1.2) * layer.speed;
-            let vx = (unit(&mut rng) - 0.5) * 0.25 * layer.speed;
-            let spin = (unit(&mut rng) - 0.5) * 0.005;
-            let rotation = unit(&mut rng) * tau + spin * delta;
+            let vx = if rain {
+                0.0
+            } else {
+                (unit(&mut rng) - 0.5) * 0.25 * layer.speed
+            };
+            // 雪花缓慢自转, 雨滴不自转; 两者初始自转都是 0, 仅樱花有随机初始朝向。
+            let spin = if rain {
+                0.0
+            } else {
+                (unit(&mut rng) - 0.5) * 0.005
+            };
+            let rotation = if cherry {
+                unit(&mut rng) * tau + spin * delta
+            } else {
+                spin * delta
+            };
             let frame = frame_index(&mut rng, style);
 
             let (center_x, center_y, half_w, half_h) = if cherry {
@@ -229,27 +243,31 @@ pub fn build(segments: &[ParticleSegment], t_us: u64, foreground: bool) -> Vec<P
                 let fall = (range(&mut rng, 0.5, 2.0) + range(&mut rng, 0.1, 1.0)) * layer.speed;
                 (
                     start_x + layer.horizontal * 20.0 * (elapsed + phase).sin(),
-                    wrap(start_y + fall * delta, -frame_h, span_y),
+                    wrap(start_y + fall * delta, -frame_h, stage_h + 2.0 * frame_h),
                     0.5 * frame_w * (elapsed + scale_phase).cos() * layer.scale,
                     0.5 * frame_h * (elapsed + scale_phase).sin() * layer.scale,
                 )
             } else {
+                let sprite_w = frame_w * scale;
+                let sprite_h = frame_h * scale;
                 (
-                    wrap(start_x + vx * delta, -frame_w, span_x),
-                    wrap(start_y + vy * delta, -frame_h, span_y),
-                    0.5 * frame_w * scale,
-                    0.5 * frame_h * scale,
+                    wrap(start_x + vx * delta, -sprite_w, stage_w + 2.0 * sprite_w),
+                    wrap(start_y + vy * delta, -sprite_h * 0.5, stage_h + sprite_h),
+                    0.5 * sprite_w,
+                    0.5 * sprite_h,
                 )
             };
 
             // 整个粒子容器绕舞台中心旋转。
-            let local_x = center_x - DESIGN_W * 0.5;
-            let local_y = center_y - DESIGN_H * 0.5;
+            let local_x = center_x - stage_w * 0.5;
+            let local_y = center_y - stage_h * 0.5;
             let placed_x = local_x * cos_angle - local_y * sin_angle + DESIGN_W * 0.5;
             let placed_y = local_x * sin_angle + local_y * cos_angle + DESIGN_H * 0.5;
 
-            let cos_rot = rotation.cos();
-            let sin_rot = rotation.sin();
+            // 容器 angle 同时决定贴图朝向, 粒子自身的 rotation 叠在其上。
+            let total_rotation = angle + rotation;
+            let cos_rot = total_rotation.cos();
+            let sin_rot = total_rotation.sin();
             let u0 = frame as f32 * frame_w / texture_w;
             let u1 = (frame as f32 + 1.0) * frame_w / texture_w;
             let corner_x = [-half_w, half_w, half_w, -half_w];
@@ -353,6 +371,66 @@ mod tests {
             assert_eq!(left.uv, right.uv);
             assert_eq!(left.alpha, right.alpha);
         }
+    }
+
+    fn quad_angle(quad: &ParticleQuad) -> f32 {
+        let dx = quad.corners[1][0] - quad.corners[0][0];
+        let dy = quad.corners[1][1] - quad.corners[0][1];
+        dy.atan2(dx)
+    }
+
+    #[test]
+    fn weather_sprites_share_container_rotation() {
+        for (kind, foreground, angle_deg, t_us) in [
+            (ParticleKind::Snow, true, 0.0_f32, 0),
+            (ParticleKind::HeavySnow, true, -75.0_f32, 0),
+            (ParticleKind::HeavySnow, false, -80.0_f32, 0),
+            (ParticleKind::Rain, true, 1.0_f32, 2_500_000),
+        ] {
+            let quads = build(&[segment(kind)], t_us, foreground);
+            let expected = angle_deg.to_radians();
+            assert!(!quads.is_empty());
+            for quad in &quads {
+                let angle = quad_angle(quad);
+                assert!(
+                    (angle - expected).abs() < 1e-3,
+                    "{kind:?} 的贴图朝向应跟随容器: {angle}, 期望 {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn heavy_snow_covers_rotated_screen_edges() {
+        let background = build(&[segment(ParticleKind::HeavySnow)], 0, false);
+        let centers: Vec<[f32; 2]> = background
+            .iter()
+            .map(|quad| {
+                [
+                    (quad.corners[0][0] + quad.corners[2][0]) * 0.5,
+                    (quad.corners[0][1] + quad.corners[2][1]) * 0.5,
+                ]
+            })
+            .collect();
+        let count = |predicate: &dyn Fn([f32; 2]) -> bool| {
+            centers.iter().filter(|center| predicate(**center)).count()
+        };
+        assert!(
+            count(&|point| point[0] < DESIGN_W * 0.05) > 0,
+            "heavySnow 左边缘不应留空"
+        );
+        assert!(
+            count(&|point| point[0] > DESIGN_W * 0.95) > 0,
+            "heavySnow 右边缘不应留空"
+        );
+        assert!(
+            count(&|point| point[1] < DESIGN_H * 0.05) > 0,
+            "heavySnow 上边缘不应留空"
+        );
+        assert!(
+            count(&|point| point[1] > DESIGN_H * 0.95) > 0,
+            "heavySnow 下边缘不应留空"
+        );
     }
 
     #[test]

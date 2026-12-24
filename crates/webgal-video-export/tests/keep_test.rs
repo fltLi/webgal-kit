@@ -128,3 +128,29 @@ fn parallel_animations_block_until_the_longest_ends() {
     // 两条 parallel 演出都阻塞自动播放, 取最晚的 3s。
     assert_eq!(starts[1], 3_000_000);
 }
+
+#[test]
+fn blocking_animation_is_not_cut_at_scene_eof() {
+    let plan = compile_scene("setTransform:{\"alpha\":0.5} -target=stage-main -duration=2000;\n");
+    // 没有后续语句兑现阻塞时, 片尾也要等动画播完再加 end_tail。
+    assert_eq!(plan.meta.duration_us, 3_000_000);
+}
+
+#[test]
+fn blocking_animation_before_end_statement_is_not_cut() {
+    let plan = compile_scene(
+        "setTransform:{\"alpha\":0.5} -target=stage-main -duration=2000 -next;\nend;\n",
+    );
+    // `-next` 把 `end` 拉进同一轮连续执行, 片尾仍要等动画播完。
+    assert_eq!(plan.meta.duration_us, 3_000_000);
+}
+
+#[test]
+fn hold_intro_keeps_autoplay_wait_after_animation() {
+    let plan =
+        compile_scene("intro:first|second -animation=pixelateEffect -hold;\nsay:hi;\nend;\n");
+    // hold 不会按 duration 卸载: 引擎在 1000 + 1500 * 2 解除阻塞, 自动播放再等
+    // 1570ms 才推进; 4.5s 时最后一行动画已播完, 还要再停留到 5.57s。
+    assert_eq!(plan.intros[0].end_us - plan.intros[0].start_us, 5_570_000);
+    assert_eq!(starts(&plan), vec![5_570_000]);
+}

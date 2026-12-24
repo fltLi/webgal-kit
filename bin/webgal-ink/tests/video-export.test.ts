@@ -38,7 +38,7 @@ describe('exportVideo', () => {
 describe('视频导出组件状态', () => {
   beforeEach(() => {
     invoke.mockReset();
-    invoke.mockResolvedValue({ supported: true, live2dCore: false, live2dPath: null });
+    invoke.mockResolvedValue({ live2dCore: false, live2dPath: null });
   });
 
   it('状态查询不带参数', async () => {

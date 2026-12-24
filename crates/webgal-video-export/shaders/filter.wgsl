@@ -220,12 +220,28 @@ fn bloom() -> vec4<f32> {
     return vec4<f32>(color.rgb * pc.params.x + glow.rgb * pc.params.y, color.a);
 }
 
+// 倒角遮罩: softness > 0 时按 MotionBlurFilter (kernelSize=11) 沿 -光向模糊 alpha,
+// 对应引擎 BevelFilter 先用 _blurFilter 生成 mask 再按 offset 采样。
+fn bevel_mask_alpha(uv: vec2<f32>) -> f32 {
+    let softness = pc.params.z;
+    if (softness <= 0.0) {
+        return tap(uv).a;
+    }
+    let step = -pc.params.xy * softness / texture_size();
+    var sum = tap(uv).a;
+    for (var i = 0; i < 10; i = i + 1) {
+        let factor = f32(i) / 10.0 - 0.5;
+        sum = sum + tap(uv + step * factor).a;
+    }
+    return sum / 11.0;
+}
+
 fn bevel() -> vec4<f32> {
     let texel = 1.0 / texture_size();
     let offset = pc.params.xy * texel;
     var color = sample_main(texture_uv);
-    let light = textureSampleLevel(in_texture, linear_sampler, clamp_uv(texture_uv - offset), 0.0).a;
-    let shadow = textureSampleLevel(in_texture, linear_sampler, clamp_uv(texture_uv + offset), 0.0).a;
+    let light = bevel_mask_alpha(texture_uv - offset);
+    let shadow = bevel_mask_alpha(texture_uv + offset);
     let light_factor = clamp((color.a - light) * pc.params2.a, 0.0, 1.0);
     let shadow_factor = clamp((color.a - shadow) * pc.params3.a, 0.0, 1.0);
     let lit = vec3<f32>(1.0) - (vec3<f32>(1.0) - color.rgb) * (vec3<f32>(1.0) - pc.params2.rgb);

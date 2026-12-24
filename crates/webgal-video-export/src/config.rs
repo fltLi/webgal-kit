@@ -121,7 +121,7 @@ pub struct TimingConfig {
     pub voice_tail_ms: u32,
     /// 选项展示时间。
     pub choice_show_ms: u32,
-    /// `intro -hold` 的停留时间。
+    /// `intro -hold` 的最短展示时间; 引擎自动播放节奏或最后一行动画更长时自动延长。
     pub intro_hold_ms: u32,
     /// 结尾额外停留时间。
     pub end_tail_ms: u32,

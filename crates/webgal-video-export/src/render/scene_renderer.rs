@@ -355,12 +355,8 @@ impl SceneRenderer {
                 texture: DrawTexture::Asset(path),
                 corners,
                 uv,
-                tint: [
-                    layer.transform.color_r,
-                    layer.transform.color_g,
-                    layer.transform.color_b,
-                    layer.alpha,
-                ],
+                // 色调由链首 Adjustment 滤镜乘一次; 绘制时再乘会平方变暗。
+                tint: [1.0, 1.0, 1.0, layer.alpha],
                 filter: build_filter_chain(
                     &layer.transform,
                     scene.meta.disable_filters,
@@ -427,12 +423,8 @@ impl SceneRenderer {
                     texture: DrawTexture::Asset(path),
                     corners,
                     uv,
-                    tint: [
-                        layer.transform.color_r,
-                        layer.transform.color_g,
-                        layer.transform.color_b,
-                        layer.alpha,
-                    ],
+                    // 同背景: 色调交给 Adjustment 滤镜, 这里只应用层 alpha。
+                    tint: [1.0, 1.0, 1.0, layer.alpha],
                     filter: build_filter_chain(
                         &layer.transform,
                         scene.meta.disable_filters,
@@ -632,7 +624,14 @@ impl SceneRenderer {
             focus,
             absolute_time: t_us as f32 / 1_000_000.0,
         });
-        let result = self.build_live2d_drawables(asset, figure, layer, frame, &mut instance);
+        let result = self.build_live2d_drawables(
+            asset,
+            figure,
+            layer,
+            frame,
+            scene.meta.disable_filters,
+            &mut instance,
+        );
         self.live2d_models.insert(model_path, instance);
         result
     }
@@ -644,6 +643,7 @@ impl SceneRenderer {
         figure: &str,
         layer: &crate::render::scene::FigureKey,
         frame: &Live2dFrame<'_>,
+        disable_filters: bool,
         instance: &mut Live2dInstance,
     ) -> Result<()> {
         let [stage_w, stage_h] = frame.stage;
@@ -685,10 +685,11 @@ impl SceneRenderer {
             // 不透明度为 0 就跳过: 这些 drawable 仍要参与遮罩填充。
             let opacity =
                 (drawable.opacity * drawable.part_opacity * drawable.multiply.w).clamp(0.0, 1.0);
+            // 色调交给滤镜链的 Adjustment; 网格只保留 Cubism 自身的 multiply 与不透明度。
             let tint = [
-                transform.color_r * drawable.multiply.x,
-                transform.color_g * drawable.multiply.y,
-                transform.color_b * drawable.multiply.z,
+                drawable.multiply.x,
+                drawable.multiply.y,
+                drawable.multiply.z,
                 opacity,
             ];
             let screen = [drawable.screen.x, drawable.screen.y, drawable.screen.z, 0.0];
@@ -813,10 +814,10 @@ impl SceneRenderer {
         self.mesh_layer_counter += 1;
         let filter = build_filter_chain(
             transform,
-            false,
+            disable_filters,
             frame.t_us,
-            self.output_w,
-            self.output_h,
+            self.render_w,
+            self.render_h,
             self.render_w / self.output_w.max(1),
         );
 
@@ -1685,7 +1686,8 @@ impl SceneRenderer {
         target: &FilterTarget<'_>,
     ) -> Result<()> {
         // 层内 alpha 用 1: 整层 alpha 只在 Composite 乘一次, 否则半透明立绘会被压暗两次。
-        let layer_tint = [draw.tint[0], draw.tint[1], draw.tint[2], 1.0];
+        // 色调同理只由链首 Adjustment 应用, 绘制层保持白色 tint。
+        let layer_tint = [1.0, 1.0, 1.0, 1.0];
         let (bind_group, vertices) =
             self.prepare_draw(draw, target.stage_w, target.stage_h, layer_tint)?;
         let layer_view = filters.layer_view().clone();

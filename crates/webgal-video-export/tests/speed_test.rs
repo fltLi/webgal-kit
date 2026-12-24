@@ -17,3 +17,21 @@ fn playback_speed_scales_plan_duration() {
     let ratio = fast.meta.duration_us as f64 / normal.meta.duration_us as f64;
     assert!((ratio - 0.5).abs() < 0.05, "ratio={ratio}");
 }
+
+#[test]
+fn playback_speed_scales_intro_delay_and_animation() {
+    let mut options = ExportOptions::new(fixtures::dir("animation"));
+    options.start_scene = Some("intro".to_owned());
+    let normal = build_plan(&options).expect("normal plan");
+    options.config.playback_speed = 2.0;
+    let fast = build_plan(&options).expect("fast plan");
+    assert_eq!(normal.meta.playback_speed, 1.0);
+    assert_eq!(fast.meta.playback_speed, 2.0);
+    let normal = &normal.intros[0];
+    let fast = &fast.intros[0];
+    assert_eq!(fast.delay_ms, normal.delay_ms / 2);
+    assert_eq!(
+        fast.end_us - fast.start_us,
+        (normal.end_us - normal.start_us) / 2
+    );
+}

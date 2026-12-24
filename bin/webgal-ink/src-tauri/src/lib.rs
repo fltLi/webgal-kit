@@ -75,6 +75,7 @@ pub fn run() {
             service::video_export::video_export_preflight,
             service::video_export::cancel_video_export,
             service::video_export::video_export_status,
+            service::video_export::video_export_ffmpeg_status,
             service::video_export::video_export_log_path,
             service::video_export::video_project_info,
             service::video_export::video_route_preview,

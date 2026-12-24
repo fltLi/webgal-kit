@@ -233,13 +233,13 @@ fn intro_style_reaches_the_plan() {
     // -backgroundColor=rgba(0,0,255,0.5)
     assert_eq!(intro.background_color, [0.0, 0.0, 1.0, 0.5]);
     assert_eq!(intro.background.as_deref(), Some("background/bg.png"));
-    // 没写 -delayTime 时用引擎默认 1500ms; 整段时长 = 1000 + 1500 * 2 行。
+    // pixelateEffect 单行动画 3s: 最后一行 1500ms 出场 + 3000ms 动画 + 1000ms 结尾停留。
     assert_eq!(intro.delay_ms, 1500);
-    assert_eq!(intro.end_us - intro.start_us, 4_000_000);
-    // 写了 -delayTime=300: 一行, 时长 = 1000 + 300。
+    assert_eq!(intro.end_us - intro.start_us, 5_500_000);
+    // 写了 -delayTime=300: 一行默认 1.5s 动画也要播完再加 1s 结尾停留。
     let second = &plan.intros[1];
     assert_eq!(second.delay_ms, 300);
-    assert_eq!(second.end_us - second.start_us, 1_300_000);
+    assert_eq!(second.end_us - second.start_us, 2_500_000);
 }
 
 #[test]
