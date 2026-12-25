@@ -17,7 +17,11 @@ fn compile(scene: &str) -> Plan {
     let directory = tempfile::tempdir().expect("temp dir");
     let root = directory.path();
     files::write(root, "game/config.txt", b"Game_name:Pose;\n");
-    files::write(root, "game/figure/test/test.model3.json", b"{}");
+    files::write(
+        root,
+        "game/figure/test/test.model3.json",
+        br#"{"FileReferences":{"Moc":"test.moc3","Textures":[]}}"#,
+    );
     files::write(root, "game/scene/start.txt", scene.as_bytes());
     build_plan(&ExportOptions::new(root)).expect("build plan")
 }

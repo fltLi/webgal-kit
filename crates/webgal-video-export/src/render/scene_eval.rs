@@ -275,6 +275,7 @@ pub fn figure_layers(track: &FigureTrack, t_us: u64) -> Vec<FigureKey> {
             || key.figure_switch
             || previous.asset != key.asset
             || previous.live2d != key.live2d
+            || previous.wmdl != key.wmdl
         {
             break;
         }
@@ -285,9 +286,10 @@ pub fn figure_layers(track: &FigureTrack, t_us: u64) -> Vec<FigureKey> {
         let previous = &track.keys[start - 1];
         let first = &track.keys[start];
         let switched = previous.visible
-            && (previous.asset.is_some() || previous.live2d.is_some())
+            && (previous.asset.is_some() || previous.live2d.is_some() || previous.wmdl.is_some())
             && (previous.asset != first.asset
                 || previous.live2d != first.live2d
+                || previous.wmdl != first.wmdl
                 || first.figure_switch);
         if switched
             && let Some(alpha) = exit_alpha(previous.alpha, previous.exit_ms, first.t_us, t_us)

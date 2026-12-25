@@ -1,0 +1,3 @@
+changeFigure:demo.wmdl -id=haru -motion=Idle -expression=smile -next;
+changeFigure:fig.png -id=haru;
+end;

@@ -36,7 +36,10 @@ use crate::{
     script::{
         animation::{AnimationFrame, AnimationLibrary},
         decision::ChoicePolicy,
-        live2d::{is_moc3, missing_expressions, missing_motions},
+        live2d::{
+            missing_expressions, missing_motions, missing_wmdl_models, parse_live2d_model,
+            parse_wmdl_model, wmdl_model_entries,
+        },
         timing::Timing,
     },
     util::{looks_like_audio, path_string},
@@ -67,6 +70,7 @@ struct FigureState {
     track: usize,
     asset: Option<String>,
     live2d: Option<String>,
+    wmdl: Option<String>,
     expression: Option<String>,
     motion: Option<String>,
     /// 当前 motion 的起播时间; 只改表情时不重置。
@@ -90,6 +94,7 @@ struct TransitionNames {
 struct FigureVisual<'a> {
     asset: Option<&'a String>,
     live2d: Option<&'a String>,
+    wmdl: Option<&'a String>,
     side: FigureSide,
     visible: bool,
     exit_ms: u32,
@@ -214,6 +219,8 @@ struct Compiler<'a> {
     /// 已经预检过 motion 完整性的 Live2D 模型 (资源相对路径)。
     /// 同一模型在一个脚本里被引用多次时只报一条缺失警告。
     live2d_checked: HashSet<String>,
+    /// 已经预检过子模型完整性的 WMDL 配置 (资源相对路径)。
+    wmdl_checked: HashSet<String>,
     /// `setTransition` 登记的进出场动画, 由下一次换图/换立绘消费 (一次性)。
     transitions: HashMap<String, TransitionNames>,
     mini_avatar: Option<String>,
@@ -276,6 +283,7 @@ impl<'a> Compiler<'a> {
             animations: AnimationLibrary::load(project),
             asset_paths: AssetPathMemo::default(),
             live2d_checked: HashSet::new(),
+            wmdl_checked: HashSet::new(),
             transitions: HashMap::new(),
             mini_avatar: None,
             scene: start,
@@ -821,34 +829,31 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// 解析 `changeFigure` 的图片/Live2D 资源, 返回 `(图片键, Live2D 键)`。
+    /// 解析 `changeFigure` 的图片/Live2D/WMDL 资源, 返回 `(图片键, Live2D 键, WMDL 键)`。
     ///
-    /// 同时校验模型类型, 并对缺 motion/表情文件的 Live2D 模型记 warning; 同一模型在
-    /// 一次导出里只检查一次, 否则完整模型每次引用都会重新读一遍 model3.json。
+    /// 同时校验模型类型, 并对缺 motion/表情文件的 Live2D 模型、缺子模型的 WMDL 配置记 warning;
+    /// 同一模型在一次导出里只检查一次, 否则完整模型每次引用都会重新读一遍配置。
     fn resolve_figure_asset(
         &mut self,
         raw: Option<&str>,
         line: usize,
-    ) -> Result<(Option<String>, Option<String>)> {
-        let mut is_live2d = false;
-        let (asset, live2d) = if let Some(value) = raw {
-            let (kind, path) = FigureKind::from_path(value);
-            if kind == FigureKind::Live2d {
+    ) -> Result<(Option<String>, Option<String>, Option<String>)> {
+        let mut kind = AssetKind::Figure;
+        let (asset, live2d, wmdl) = if let Some(value) = raw {
+            let (figure_kind, path) = FigureKind::from_path(value);
+            if figure_kind == FigureKind::Live2d {
                 let resolved = self
                     .resolve_asset("figure", path)
                     .ok_or_else(|| Error::Unsupported(format!("Live2D 模型不存在: {value}")))?;
-                if !is_moc3(&resolved) {
-                    return Err(Error::Unsupported(format!(
-                        "不支持 Cubism 2 模型 (只有 .moc): {value}; 请使用 moc3"
-                    )));
-                }
-                // 缺 motion / 表情文件时渲染器会跳过该素材继续导出 (见
-                // `native/.../live2d/model.cpp`), 但用户需要知道脚本里点到它不会生效。
+                let model = parse_live2d_model(&resolved)
+                    .map_err(|message| Error::Unsupported(format!("{message}: {value}")))?;
+                // 缺 motion / 表情文件时渲染器会跳过该素材继续导出, 但用户需要知道脚本里点到它不会生效。
                 const MOTION_WARNING: &str = "WG_LIVE2D_MOTION";
                 const EXPRESSION_WARNING: &str = "WG_LIVE2D_EXPRESSION";
                 let relative = self.asset_key(&resolved);
                 if self.live2d_checked.insert(relative.clone()) {
-                    let missing = missing_motions(&resolved);
+                    let base = resolved.parent().unwrap_or_else(|| Path::new(""));
+                    let missing = missing_motions(&model, base);
                     if !missing.is_empty() {
                         let message = format!(
                             "Live2D 模型缺少 {} 个 motion 文件, 导出时跳过这些 motion: {relative}: {}",
@@ -857,7 +862,7 @@ impl<'a> Compiler<'a> {
                         );
                         self.warn(MOTION_WARNING, &message, line);
                     }
-                    let missing = missing_expressions(&resolved);
+                    let missing = missing_expressions(&model, base);
                     if !missing.is_empty() {
                         let message = format!(
                             "Live2D 模型缺少 {} 个表情文件, 导出时跳过这些表情: {relative}: {}",
@@ -867,35 +872,53 @@ impl<'a> Compiler<'a> {
                         self.warn(EXPRESSION_WARNING, &message, line);
                     }
                 }
-                is_live2d = true;
-            } else if kind != FigureKind::Image {
+                kind = AssetKind::Live2d;
+            } else if figure_kind == FigureKind::Wmdl {
+                let resolved = self
+                    .resolve_asset("figure", path)
+                    .ok_or_else(|| Error::Unsupported(format!("WMDL 配置不存在: {value}")))?;
+                let model = parse_wmdl_model(&resolved)
+                    .map_err(|message| Error::Unsupported(format!("{message}: {value}")))?;
+                if wmdl_model_entries(&model).is_empty() {
+                    return Err(Error::Unsupported(format!(
+                        "WMDL 配置没有声明任何模型: {value}"
+                    )));
+                }
+                const MODEL_WARNING: &str = "WG_WMDL_MODEL";
+                let relative = self.asset_key(&resolved);
+                if self.wmdl_checked.insert(relative.clone()) {
+                    let base = resolved.parent().unwrap_or_else(|| Path::new(""));
+                    let missing = missing_wmdl_models(&model, base);
+                    if !missing.is_empty() {
+                        let message = format!(
+                            "WMDL 配置缺少 {} 个子模型文件, 导出时跳过这些模型: {relative}: {}",
+                            missing.len(),
+                            describe_missing(&missing)
+                        );
+                        self.warn(MODEL_WARNING, &message, line);
+                    }
+                }
+                kind = AssetKind::Wmdl;
+            } else if figure_kind != FigureKind::Image {
                 return Err(Error::Unsupported(format!(
-                    "当前只支持图片/Live2D 立绘, 当前为 {kind:?}: {value}"
+                    "当前只支持图片/Live2D/WMDL 立绘, 当前为 {figure_kind:?}: {value}"
                 )));
             }
-            let path = self.add_asset(
-                "figure",
-                path,
-                if is_live2d {
-                    AssetKind::Live2d
-                } else {
-                    AssetKind::Figure
-                },
-            )?;
-            if is_live2d {
-                (None, Some(path))
-            } else {
-                (Some(path), None)
+            let key = self.add_asset("figure", path, kind)?;
+            match kind {
+                AssetKind::Live2d => (None, Some(key), None),
+                AssetKind::Wmdl => (None, None, Some(key)),
+                _ => (Some(key), None, None),
             }
         } else {
-            (None, None)
+            (None, None, None)
         };
-        Ok((asset, live2d))
+        Ok((asset, live2d, wmdl))
     }
 
     fn change_figure(&mut self, sentence: &ChangeFigureSentence, line: usize) -> Result<()> {
         let id = sentence.get_id().to_string();
-        let (asset, live2d) = self.resolve_figure_asset(sentence.figure.as_deref(), line)?;
+        let (asset, live2d, wmdl) = self.resolve_figure_asset(sentence.figure.as_deref(), line)?;
         // 先克隆状态: 下面要读取动画表与 transitions (需要 `&mut self`), 不能一直被
         // `self.figures` 借住。
         let previous_state = self.figures.get(&id).cloned();
@@ -911,7 +934,7 @@ impl<'a> Compiler<'a> {
             sentence.side
         };
         let same_figure = previous
-            .map(|state| state.asset == asset && state.live2d == live2d)
+            .map(|state| state.asset == asset && state.live2d == live2d && state.wmdl == wmdl)
             .unwrap_or(false);
         let side_changed = previous
             .map(|state| state.side != effective_side)
@@ -953,7 +976,7 @@ impl<'a> Compiler<'a> {
         let transform_changed = previous
             .map(|state| state.transform != transform)
             .unwrap_or(true);
-        let visible = asset.is_some() || live2d.is_some();
+        let visible = asset.is_some() || live2d.is_some() || wmdl.is_some();
         // Legacy 口径下显式改基准时不会新建立绘, 但基准变了; 需要落一个关键帧把
         // 世界坐标挪过去。
         let legacy_side_jump = !modern && side_changed && same_figure;
@@ -986,6 +1009,7 @@ impl<'a> Compiler<'a> {
             let visual = FigureVisual {
                 asset: asset.as_ref(),
                 live2d: live2d.as_ref(),
+                wmdl: wmdl.as_ref(),
                 side: effective_side,
                 visible,
                 exit_ms,
@@ -1008,6 +1032,7 @@ impl<'a> Compiler<'a> {
                     t_us: self.time_us,
                     asset: asset.clone(),
                     live2d: live2d.clone(),
+                    wmdl: wmdl.clone(),
                     expression: None,
                     motion: None,
                     transform: scale_transform(
@@ -1040,13 +1065,14 @@ impl<'a> Compiler<'a> {
                 focus: pose.focus,
             });
         }
-        if asset.is_some() || live2d.is_some() {
+        if asset.is_some() || live2d.is_some() || wmdl.is_some() {
             self.figures.insert(
                 id,
                 FigureState {
                     track,
                     asset,
                     live2d,
+                    wmdl,
                     expression: pose.expression,
                     motion: pose.motion,
                     motion_start_us: pose.motion_start_us,
@@ -1227,6 +1253,7 @@ impl<'a> Compiler<'a> {
                 t_us: at,
                 asset: state.asset.clone(),
                 live2d: state.live2d.clone(),
+                wmdl: state.wmdl.clone(),
                 expression: state.expression.clone(),
                 motion: state.motion.clone(),
                 alpha: transform.alpha.unwrap_or(1.0),
@@ -1358,6 +1385,7 @@ impl<'a> Compiler<'a> {
                 t_us,
                 asset: visual.asset.cloned(),
                 live2d: visual.live2d.cloned(),
+                wmdl: visual.wmdl.cloned(),
                 expression: None,
                 motion: None,
                 transform: scale_transform(&with_base(&state, base_x), self.coordinate_scale),
@@ -1450,6 +1478,7 @@ impl<'a> Compiler<'a> {
                 let visual = FigureVisual {
                     asset: state.asset.as_ref(),
                     live2d: state.live2d.as_ref(),
+                    wmdl: state.wmdl.as_ref(),
                     side: state.side,
                     visible: true,
                     exit_ms: 450,
@@ -1537,6 +1566,7 @@ impl<'a> Compiler<'a> {
                     t_us,
                     asset: state.asset.clone(),
                     live2d: state.live2d.clone(),
+                    wmdl: state.wmdl.clone(),
                     expression: None,
                     motion: None,
                     transform: scale_transform(

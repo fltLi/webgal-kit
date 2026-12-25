@@ -101,6 +101,7 @@ pub enum AssetKind {
     Background,
     Figure,
     Live2d,
+    Wmdl,
     Bgm,
     Vocal,
     Video,
@@ -235,6 +236,9 @@ pub struct FigureKey {
     /// 可选 Live2D model3.json 资源 id; 与 `asset` 互斥.
     #[serde(default)]
     pub live2d: Option<String>,
+    /// 可选 WMDL 拼好模资源 id; 与 `asset`、`live2d` 互斥.
+    #[serde(default)]
+    pub wmdl: Option<String>,
     /// 可选的 Live2D 表情名 (model3.json `Expressions[].Name`).
     #[serde(default)]
     pub expression: Option<String>,

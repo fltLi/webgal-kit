@@ -12,6 +12,10 @@ use std::{
     sync::Arc,
 };
 
+use webgal_language_core::resource::WmdlModel;
+
+use crate::script::live2d::{parse_wmdl_model, resolve_wmdl_model, wmdl_model_entries};
+
 use super::{
     FxaaMode, RenderError,
     aa::{AaResources, MsaaTarget},
@@ -133,6 +137,28 @@ struct Live2dFrame<'a> {
     stage: [f32; 2],
 }
 
+/// WMDL 子模型相对主模型的舞台像素偏移。
+#[derive(Debug, Clone, Copy, Default)]
+struct Live2dOffset {
+    x: f32,
+    y: f32,
+}
+
+impl Live2dOffset {
+    const ZERO: Self = Self { x: 0.0, y: 0.0 };
+}
+
+/// 一次 Live2D 网格绘制的静态输入; 子模型逐个构造后共享同一 layer 与 pose。
+struct Live2dDrawInput<'a> {
+    asset: &'a str,
+    /// 遮罩缓存键里的立绘标识; WMDL 子模型各自带序号避免互相覆盖。
+    figure: &'a str,
+    layer: &'a crate::render::scene::FigureKey,
+    offset: Live2dOffset,
+    mesh_layer: Option<u32>,
+    disable_filters: bool,
+}
+
 /// 一张 mask 目标的缓存键 (旧实现 mask_surfaces_ 的 key: asset|figure|drawable)。
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct MaskKey {
@@ -202,6 +228,8 @@ pub struct SceneRenderer {
     live2d_core: Option<Arc<Core>>,
     ffmpeg: Option<PathBuf>,
     live2d_models: HashMap<PathBuf, Live2dInstance>,
+    /// 已解析的 WMDL 配置, 键为 `.wmdl` 绝对路径。
+    wmdl_configs: HashMap<PathBuf, Arc<WmdlModel>>,
     mesh_renderer: MeshRenderer,
     mesh_masks: HashMap<MaskKey, MaskTarget>,
     pending_masks: Vec<PendingMask>,
@@ -277,6 +305,7 @@ impl SceneRenderer {
             live2d_core: None,
             ffmpeg: None,
             live2d_models: HashMap::new(),
+            wmdl_configs: HashMap::new(),
             mesh_renderer,
             mesh_masks: HashMap::new(),
             pending_masks: Vec::new(),
@@ -386,15 +415,39 @@ impl SceneRenderer {
             let previous_pose = poses.next();
             let mouth = self.lip_sync_mouth(scene, &track.id, active_text, t_us)?;
             for layer in scene_eval::figure_layers(track, t_us) {
+                if let Some(wmdl_asset) = layer.wmdl.as_deref() {
+                    if intro_covers_stage {
+                        continue;
+                    }
+                    self.append_wmdl_mesh(
+                        scene,
+                        wmdl_asset,
+                        &track.id,
+                        &layer,
+                        &Live2dFrame {
+                            pose,
+                            previous_pose,
+                            t_us,
+                            mouth,
+                            stage: [stage_w, stage_h],
+                        },
+                    )?;
+                    continue;
+                }
                 if let Some(live2d_asset) = layer.live2d.as_deref() {
                     if intro_covers_stage {
                         continue;
                     }
                     self.append_live2d_mesh(
                         scene,
-                        live2d_asset,
-                        &track.id,
-                        &layer,
+                        Live2dDrawInput {
+                            asset: live2d_asset,
+                            figure: &track.id,
+                            layer: &layer,
+                            offset: Live2dOffset::ZERO,
+                            mesh_layer: None,
+                            disable_filters: scene.meta.disable_filters,
+                        },
                         &Live2dFrame {
                             pose,
                             previous_pose,
@@ -536,6 +589,62 @@ impl SceneRenderer {
         Ok(Some(simulated_mouth(text.start_us, speech_end, t_us)))
     }
 
+    /// 按 WMDL 配置绘制主模型与全部子模型 (MyGO `addWmdlFigure` 的离线口径)。
+    ///
+    /// 各子模型按配置顺序叠放, 共享同一立绘的 alpha 与滤镜链; 单个缺失的子模型记警告后跳过,
+    /// 与引擎逐个 `Promise.allSettled` 容忍加载失败的行为一致。
+    fn append_wmdl_mesh(
+        &mut self,
+        scene: &Scene,
+        wmdl_asset: &str,
+        figure: &str,
+        layer: &crate::render::scene::FigureKey,
+        frame: &Live2dFrame<'_>,
+    ) -> Result<()> {
+        let wmdl_path = asset_path(scene, wmdl_asset);
+        if !self.wmdl_configs.contains_key(&wmdl_path) {
+            let config = parse_wmdl_model(&wmdl_path).map_err(|message| {
+                RenderError::Asset(format!("{}: {}", message, wmdl_path.display()))
+            })?;
+            self.wmdl_configs
+                .insert(wmdl_path.clone(), Arc::new(config));
+        }
+        let config = Arc::clone(self.wmdl_configs.get(&wmdl_path).expect("WMDL 配置已缓存"));
+        let base = wmdl_path.parent().unwrap_or_else(|| Path::new(""));
+        let mesh_layer = self.mesh_layer_counter;
+        self.mesh_layer_counter += 1;
+        for (index, (path, offset_x, offset_y)) in
+            wmdl_model_entries(&config).into_iter().enumerate()
+        {
+            let Some(model_path) = resolve_wmdl_model(base, path) else {
+                tracing::warn!(
+                    "WMDL 跳过缺失或非法子模型: {}: {}",
+                    wmdl_path.display(),
+                    path
+                );
+                continue;
+            };
+            let model_asset = model_path.to_string_lossy();
+            let mask_figure = format!("{figure}#wmdl-{index}");
+            self.append_live2d_mesh(
+                scene,
+                Live2dDrawInput {
+                    asset: &model_asset,
+                    figure: &mask_figure,
+                    layer,
+                    offset: Live2dOffset {
+                        x: offset_x as f32,
+                        y: offset_y as f32,
+                    },
+                    mesh_layer: Some(mesh_layer),
+                    disable_filters: scene.meta.disable_filters,
+                },
+                frame,
+            )?;
+        }
+        Ok(())
+    }
+
     /// 构建当前帧的 Live2D drawable 网格。
     ///
     /// 与旧实现一致: 所有 drawable 都参与绘制 (包括只被拿来当遮罩源的), 遮罩按
@@ -543,11 +652,17 @@ impl SceneRenderer {
     fn append_live2d_mesh(
         &mut self,
         scene: &Scene,
-        asset: &str,
-        figure: &str,
-        layer: &crate::render::scene::FigureKey,
+        input: Live2dDrawInput<'_>,
         frame: &Live2dFrame<'_>,
     ) -> Result<()> {
+        let Live2dDrawInput {
+            asset,
+            figure,
+            layer,
+            offset,
+            mesh_layer,
+            disable_filters,
+        } = input;
         let t_us = frame.t_us;
         let pose = frame.pose;
         if self.live2d_core.is_none() {
@@ -625,11 +740,15 @@ impl SceneRenderer {
             absolute_time: t_us as f32 / 1_000_000.0,
         });
         let result = self.build_live2d_drawables(
-            asset,
-            figure,
-            layer,
+            Live2dDrawInput {
+                asset,
+                figure,
+                layer,
+                offset,
+                mesh_layer,
+                disable_filters,
+            },
             frame,
-            scene.meta.disable_filters,
             &mut instance,
         );
         self.live2d_models.insert(model_path, instance);
@@ -639,13 +758,18 @@ impl SceneRenderer {
     /// 把当前求值结果拆成待绘制的 drawable 网格与遮罩填充网格。
     fn build_live2d_drawables(
         &mut self,
-        asset: &str,
-        figure: &str,
-        layer: &crate::render::scene::FigureKey,
+        input: Live2dDrawInput<'_>,
         frame: &Live2dFrame<'_>,
-        disable_filters: bool,
         instance: &mut Live2dInstance,
     ) -> Result<()> {
+        let Live2dDrawInput {
+            asset,
+            figure,
+            layer,
+            offset,
+            mesh_layer,
+            disable_filters,
+        } = input;
         let [stage_w, stage_h] = frame.stage;
         let canvas = instance.model.canvas_size();
         let fit = (stage_w / canvas.x.max(1.0)).min(stage_h / canvas.y.max(1.0)) * 1.25;
@@ -653,9 +777,16 @@ impl SceneRenderer {
         let transform = &layer.transform;
         let scale_x = fit * transform.scale_x;
         let scale_y = fit * transform.scale_y;
-        let center_x = stage_w * 0.5 + transform.x;
+        // 子模型偏移与立绘外层变换同尺度, 对应 MyGO 外层 container 的 transform。
+        let center_x = stage_w * 0.5 + transform.x + offset.x * transform.scale_x;
         // canvas 坐标 y 向上; figure_center_bottom 返回距底部距离, 这里换成屏幕坐标。
-        let center_y = stage_h - figure_center_bottom(stage_h, canvas.y, fit, transform.y);
+        let center_y = stage_h
+            - figure_center_bottom(
+                stage_h,
+                canvas.y,
+                fit,
+                transform.y + offset.y * transform.scale_y,
+            );
         let texture_bind_groups: Vec<wgpu::BindGroup> = instance
             .textures
             .iter()
@@ -810,8 +941,11 @@ impl SceneRenderer {
             };
             mask_params[mesh_index] = Some((mask_index, [mask_min_u, mask_min_v, size_u, size_v]));
         }
-        let layer_key = self.mesh_layer_counter;
-        self.mesh_layer_counter += 1;
+        let layer_key = mesh_layer.unwrap_or_else(|| {
+            let key = self.mesh_layer_counter;
+            self.mesh_layer_counter += 1;
+            key
+        });
         let filter = build_filter_chain(
             transform,
             disable_filters,
@@ -2163,6 +2297,7 @@ mod tests {
                 t_us: 0,
                 asset: Some("fig".to_owned()),
                 live2d: None,
+                wmdl: None,
                 expression: None,
                 motion: None,
                 transform,
@@ -2610,6 +2745,7 @@ mod tests {
                 t_us: 0,
                 asset: None,
                 live2d: Some("live".to_owned()),
+                wmdl: None,
                 expression: None,
                 motion: None,
                 transform: Transform::default(),

@@ -10,7 +10,7 @@ pub use validate::{Inspection, Issue, ProjectInfo, SceneReport, Severity, Stats,
 
 mod animation;
 mod decision;
-mod live2d;
+pub(crate) mod live2d;
 mod timeline;
 mod timing;
 mod validate;

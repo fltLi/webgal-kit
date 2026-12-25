@@ -6,6 +6,7 @@
 //! 所有位置都保留 1 起始行号, 供编辑器与诊断直接复用。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use expression::Expression;
 use serde::Serialize;
@@ -17,7 +18,10 @@ use webgal_language_core::{
 use crate::{
     VERSION,
     project::Project,
-    script::live2d::is_moc3,
+    script::live2d::{
+        Live2dModelError, missing_wmdl_models, parse_live2d_model, parse_wmdl_model,
+        wmdl_model_entries,
+    },
     util::{looks_like_audio, path_string},
 };
 
@@ -201,13 +205,16 @@ pub fn inspect(project: &Project) -> Inspection {
                 Sentence::ChangeFigure(sentence) => {
                     if let Some(figure) = &sentence.figure {
                         let (kind, path) = FigureKind::from_path(figure);
-                        if kind != FigureKind::Image && kind != FigureKind::Live2d {
+                        if !matches!(
+                            kind,
+                            FigureKind::Image | FigureKind::Live2d | FigureKind::Wmdl
+                        ) {
                             push_issue(
                                 &mut issues,
                                 Severity::Error,
                                 "WG_FIGURE_KIND",
                                 format!(
-                                    "当前只支持图片/Live2D 立绘, 当前立绘类型为 {kind:?}: {path}"
+                                    "当前只支持图片/Live2D/WMDL 立绘, 当前立绘类型为 {kind:?}: {path}"
                                 ),
                                 name,
                                 line,
@@ -215,18 +222,69 @@ pub fn inspect(project: &Project) -> Inspection {
                         }
                         if kind == FigureKind::Live2d
                             && let Some(file) = project.asset_path("figure", path)
-                            && !is_moc3(&file)
+                            && let Err(error) = parse_live2d_model(&file)
                         {
+                            let code = if matches!(error, Live2dModelError::Cubism2) {
+                                "WG_LIVE2D_CUBISM2"
+                            } else {
+                                "WG_LIVE2D_CONFIG"
+                            };
                             push_issue(
                                 &mut issues,
                                 Severity::Error,
-                                "WG_LIVE2D_CUBISM2",
-                                format!("不支持 Cubism 2 模型 (只有 .moc): {path}; 请使用 moc3"),
+                                code,
+                                format!("{error}: {path}"),
                                 name,
                                 line,
                             );
                         }
                         check_asset(project, name, line, "figure", path, "立绘", &mut issues);
+                        if kind == FigureKind::Wmdl
+                            && let Some(file) = project.asset_path("figure", path)
+                        {
+                            match parse_wmdl_model(&file) {
+                                Ok(model) if !wmdl_model_entries(&model).is_empty() => {
+                                    let normalized = path.replace('\\', "/");
+                                    let dir = normalized
+                                        .rsplit_once('/')
+                                        .map(|(dir, _)| dir)
+                                        .unwrap_or("");
+                                    let base = file.parent().unwrap_or_else(|| Path::new(""));
+                                    for missing in missing_wmdl_models(&model, base) {
+                                        let model = if dir.is_empty() {
+                                            missing.clone()
+                                        } else {
+                                            format!("{dir}/{missing}")
+                                        };
+                                        check_asset(
+                                            project,
+                                            name,
+                                            line,
+                                            "figure",
+                                            &model,
+                                            "WMDL 子模型",
+                                            &mut issues,
+                                        );
+                                    }
+                                }
+                                Ok(_) => push_issue(
+                                    &mut issues,
+                                    Severity::Error,
+                                    "WG_WMDL_CONFIG",
+                                    format!("WMDL 配置没有声明任何模型: {path}"),
+                                    name,
+                                    line,
+                                ),
+                                Err(message) => push_issue(
+                                    &mut issues,
+                                    Severity::Error,
+                                    "WG_WMDL_CONFIG",
+                                    format!("{message}: {path}"),
+                                    name,
+                                    line,
+                                ),
+                            }
+                        }
                     }
                 }
                 Sentence::Bgm(sentence) => {

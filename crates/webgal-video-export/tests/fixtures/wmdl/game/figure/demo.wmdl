@@ -1,0 +1,9 @@
+{
+  "name": "demo",
+  "modelRelativePath": "haru/haru.model3.json",
+  "subModels": [
+    { "modelRelativePath": "haru/haru.model3.json", "offsetX": 48, "offsetY": -24 }
+  ],
+  "figureTemplate": "changeFigure:{figure}",
+  "transformTemplate": "changeFigure:-transform={transform}"
+}

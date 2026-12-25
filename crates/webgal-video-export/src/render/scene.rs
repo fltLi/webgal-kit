@@ -188,6 +188,7 @@ pub struct FigureKey {
     pub t_us: u64,
     pub asset: Option<String>,
     pub live2d: Option<String>,
+    pub wmdl: Option<String>,
     pub expression: Option<String>,
     pub motion: Option<String>,
     pub transform: Transform,

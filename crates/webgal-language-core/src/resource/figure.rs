@@ -707,8 +707,10 @@ pub struct WmdlModel {
     pub model: String,
     #[serde(default)]
     pub sub_models: Vec<WmdlSubModel>,
-    // 语句
+    // 模板
+    #[serde(default)]
     pub figure_template: String,
+    #[serde(default)]
     pub transform_template: String,
     // 渲染
     #[serde(default)]

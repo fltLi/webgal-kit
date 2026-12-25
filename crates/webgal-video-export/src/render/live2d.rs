@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use libloading::Library;
 use serde_json::Value;
+use webgal_language_core::resource::{Live2dModel as CoreLive2dModel, Live2dModel3};
 
 use super::physics::Physics;
 use super::scene::{BlinkConfig, FocusConfig};
@@ -334,7 +335,7 @@ pub struct Live2dModel {
     /// motion 层参数的跨帧延续值 (C++ motion_values_)。
     motion_values: Vec<f32>,
     texture_paths: Vec<std::path::PathBuf>,
-    model_json: Value,
+    model_config: Option<Live2dModel3>,
     base_dir: std::path::PathBuf,
     motions: std::collections::HashMap<String, MotionData>,
     expressions: std::collections::HashMap<String, ExpressionData>,
@@ -431,7 +432,7 @@ impl Live2dModel {
             parameter_maximums,
             motion_values,
             texture_paths: Vec::new(),
-            model_json: Value::Null,
+            model_config: None,
             base_dir: std::path::PathBuf::new(),
             motions: std::collections::HashMap::new(),
             expressions: std::collections::HashMap::new(),
@@ -441,7 +442,7 @@ impl Live2dModel {
         })
     }
 
-    /// 按 model3.json 加载: 解析 moc3 与纹理列表, 保留原始 JSON 供后续 motion/physics 使用。
+    /// 按 model3.json 加载: 用 core 的配置模型解析 moc3、纹理与物理, 再初始化 Core。
     pub fn load_model3(core: Arc<Core>, model3_path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(model3_path).map_err(|error| {
             RenderError::Asset(format!(
@@ -449,36 +450,21 @@ impl Live2dModel {
                 model3_path.display()
             ))
         })?;
-        let model_json: Value = serde_json::from_str(&text).map_err(|error| {
+        let config: CoreLive2dModel = serde_json::from_str(&text).map_err(|error| {
             RenderError::Asset(format!(
                 "model3.json 解析失败 {}: {error}",
                 model3_path.display()
             ))
         })?;
+        let CoreLive2dModel::Cubism3(config) = config else {
+            return Err(RenderError::Asset(
+                "仅支持 Cubism 3/4/5 的 model3.json".to_owned(),
+            ));
+        };
         let root = model3_path.parent().unwrap_or_else(|| Path::new("."));
-        let references = model_json
-            .get("FileReferences")
-            .ok_or_else(|| RenderError::Asset("model3.json 缺少 FileReferences".to_owned()))?;
-        let moc_name = references
-            .get("Moc")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RenderError::Asset("model3.json 缺少 FileReferences.Moc".to_owned()))?;
-        let mut model = Self::load(core, &root.join(moc_name))?;
-        let physics_name = references
-            .get("Physics")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let textures = references
-            .get("Textures")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                RenderError::Asset("model3.json 缺少 FileReferences.Textures".to_owned())
-            })?;
-        let mut texture_paths = Vec::with_capacity(textures.len());
-        for texture in textures {
-            let name = texture
-                .as_str()
-                .ok_or_else(|| RenderError::Asset("纹理路径不是字符串".to_owned()))?;
+        let mut model = Self::load(core, &root.join(&config.assets.model))?;
+        let mut texture_paths = Vec::with_capacity(config.assets.textures.len());
+        for name in &config.assets.textures {
             let path = root.join(name);
             if !path.is_file() {
                 return Err(RenderError::Asset(format!(
@@ -489,10 +475,15 @@ impl Live2dModel {
             texture_paths.push(path);
         }
         model.texture_paths = texture_paths;
-        model.model_json = model_json;
         model.base_dir = root.to_path_buf();
+        model.model_config = Some(config);
         model.load_expressions();
-        if let Some(physics) = physics_name {
+        let physics = model
+            .model_config
+            .as_ref()
+            .and_then(|config| config.physics.as_deref())
+            .map(str::to_owned);
+        if let Some(physics) = physics {
             model.physics = Physics::load(&root.join(physics), &model.parameter_index);
         }
         Ok(model)
@@ -503,9 +494,9 @@ impl Live2dModel {
         &self.texture_paths
     }
 
-    /// model3.json 原始内容 (尚未消费 motion/physics)。
-    pub fn model_json(&self) -> &Value {
-        &self.model_json
+    /// core 解析后的 model3.json 配置。
+    pub fn model_config(&self) -> Option<&Live2dModel3> {
+        self.model_config.as_ref()
     }
 
     /// 模型 canvas 尺寸。
@@ -811,17 +802,13 @@ impl Live2dModel {
         if self.motions.contains_key(name) {
             return;
         }
-        let Some(reference) = self
-            .model_json
-            .pointer("/FileReferences/Motions")
-            .and_then(|motions| motions.get(name))
-            .and_then(Value::as_array)
-            .and_then(|entries| entries.first())
+        let Some(file) = self
+            .model_config
+            .as_ref()
+            .and_then(|config| config.motions.get(name))
+            .and_then(|files| files.first())
             .cloned()
         else {
-            return;
-        };
-        let Some(file) = reference.get("File").and_then(Value::as_str) else {
             return;
         };
         let path = self.base_dir.join(file);
@@ -904,20 +891,10 @@ impl Live2dModel {
 
     /// 预读 model3.json 里登记的全部 exp3.json (C++ 在 Model::load 时急加载)。
     fn load_expressions(&mut self) {
-        let Some(entries) = self
-            .model_json
-            .pointer("/FileReferences/Expressions")
-            .and_then(Value::as_array)
-        else {
+        let Some(config) = self.model_config.as_ref() else {
             return;
         };
-        for entry in entries {
-            let Some(name) = entry.get("Name").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(file) = entry.get("File").and_then(Value::as_str) else {
-                continue;
-            };
+        for (name, file) in &config.expressions {
             let path = self.base_dir.join(file);
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
@@ -1469,7 +1446,7 @@ mod tests {
         assert!(!model.texture_paths().is_empty());
         assert!(model.texture_paths().iter().all(|path| path.is_file()));
         assert!(!model.drawables().is_empty());
-        assert!(model.model_json().get("FileReferences").is_some());
+        assert!(model.model_config().is_some());
     }
 
     #[test]

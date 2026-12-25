@@ -110,6 +110,7 @@ pub fn add_figure(scene: &mut Scene, transform: Transform, alpha: f32) {
             t_us: 0,
             asset: Some("fig".to_owned()),
             live2d: None,
+            wmdl: None,
             expression: None,
             motion: None,
             transform,

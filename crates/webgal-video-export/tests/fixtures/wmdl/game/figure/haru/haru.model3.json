@@ -1,0 +1,13 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "haru.moc3",
+    "Textures": ["haru.2048/texture_00.png"],
+    "Motions": {
+      "Idle": [{ "File": "idle.motion3.json" }]
+    },
+    "Expressions": [
+      { "Name": "smile", "File": "smile.exp3.json" }
+    ]
+  }
+}

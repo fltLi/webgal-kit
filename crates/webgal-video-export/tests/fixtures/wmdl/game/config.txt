@@ -1,0 +1,2 @@
+Game_name:Live2dMotion;
+Game_key:test-key;
