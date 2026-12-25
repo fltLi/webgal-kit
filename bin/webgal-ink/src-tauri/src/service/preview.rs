@@ -12,7 +12,10 @@ use std::{
     hash::{Hash, Hasher},
     net::SocketAddr,
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 use axum::{
@@ -39,6 +42,7 @@ use tower_http::services::ServeFile;
 use crate::service::preview::sync::*;
 
 mod audio_bridge;
+mod screenshot_bridge;
 mod sync;
 
 use audio_bridge::PreviewAudioBridge;
@@ -66,6 +70,8 @@ struct ClientEntry {
 
 struct PreviewAppState {
     sites: RwLock<HashMap<String, SiteConfig>>,
+    /// 当前预览静音状态; 新注册站点继承它, 不依赖站点创建时序
+    preview_muted: AtomicBool,
     clients: Mutex<HashMap<SocketAddr, ClientEntry>>,
     preview_registry: Mutex<PreviewSessionRegistry>,
     ready_legacy: Mutex<HashSet<SocketAddr>>,
@@ -87,6 +93,7 @@ impl PreviewState {
         Self {
             app_state: Arc::new(PreviewAppState {
                 sites: RwLock::new(HashMap::new()),
+                preview_muted: AtomicBool::new(false),
                 clients: Mutex::new(HashMap::new()),
                 preview_registry: Mutex::new(PreviewSessionRegistry::default()),
                 ready_legacy: Mutex::new(HashSet::new()),
@@ -387,18 +394,18 @@ async fn handle_static_request(
         .map(IntoResponse::into_response)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
 
-    let response = inject_audio_bridge(&site, &logical_path, response).await;
+    let response = inject_preview_bridges(&site, &logical_path, response).await;
 
     // 禁用缓存: 引擎运行时通过 HTTP fetch 读取场景/模板等文件,
     // 若被 WebView 启发式缓存, 编辑后 sync-scene / reload-templates 将拿到旧内容。
     apply_no_cache(response)
 }
 
-/// 把预览静音桥注入 `index.html` (其余路径原样返回)。
+/// 把预览桥注入 `index.html` (静音桥 + 截图桥, 其余路径原样返回)。
 ///
 /// 注入是**改响应体**, 所以要先去掉 `Content-Length` —— 留着旧长度会让浏览器读到一半
 /// 就停, 画面直接白屏。
-async fn inject_audio_bridge(
+async fn inject_preview_bridges(
     site: &SiteConfig,
     logical_path: &Path,
     response: Response,
@@ -426,16 +433,31 @@ async fn inject_audio_bridge(
         return Response::from_parts(parts, axum::body::Body::from(bytes));
     };
 
-    let Some(injected) = site.audio_bridge.inject("index.html", &html) else {
-        return Response::from_parts(parts, axum::body::Body::from(html));
+    let mut changed = false;
+    let html = match site.audio_bridge.inject("index.html", &html) {
+        Some(injected) => {
+            changed = true;
+            injected
+        }
+        None => html,
     };
+    let html = match screenshot_bridge::inject("index.html", &html) {
+        Some(injected) => {
+            changed = true;
+            injected
+        }
+        None => html,
+    };
+    if !changed {
+        return Response::from_parts(parts, axum::body::Body::from(html));
+    }
 
     parts.headers.remove(axum::http::header::CONTENT_LENGTH);
     parts.headers.insert(
         axum::http::header::CONTENT_TYPE,
         axum::http::HeaderValue::from_static("text/html; charset=utf-8"),
     );
-    Response::from_parts(parts, axum::body::Body::from(injected))
+    Response::from_parts(parts, axum::body::Body::from(html))
 }
 
 /// 允许注入的 HTML 体积上限 (超过就不碰, 免得把大文件整块读进内存)。
@@ -583,28 +605,43 @@ pub async fn add_static_site(
         None => None,
     };
 
-    state.lock().await.app_state.sites.write().await.insert(
+    let app_state = state.lock().await.app_state.clone();
+    let muted = app_state.preview_muted.load(Ordering::SeqCst);
+    app_state.sites.write().await.insert(
         hash.clone(),
         SiteConfig {
             project,
             engine,
-            audio_bridge: Arc::new(PreviewAudioBridge::new(false)),
+            audio_bridge: Arc::new(PreviewAudioBridge::new(muted)),
         },
     );
 
     Ok(hash)
 }
 
+/// 回收静态站点 (关闭项目 / 切换引擎时调用)。
+#[tauri::command]
+pub async fn remove_static_site(
+    state: State<'_, Mutex<PreviewState>>,
+    site_id: String,
+) -> Result<(), String> {
+    let app_state = state.lock().await.app_state.clone();
+    app_state.sites.write().await.remove(&site_id);
+    Ok(())
+}
+
 /// 记录预览静音状态。
 ///
-/// 只影响**之后**的注入 (即下次页面加载的初始状态); 已经打开的预览由宿主直接给页面发
-/// `webgal.preview.output-settings` 消息实时改, 见编辑器侧的 `previewClient.setMuted`。
+/// 既影响之后新注册站点与页面加载时的初始注入状态, 也会同步到已注册站点; 已经打开的预览
+/// 另由宿主直接给页面发 `webgal.preview.output-settings` 消息实时改, 见编辑器侧的
+/// `previewClient.setMuted`。
 #[tauri::command]
 pub async fn set_preview_muted(
     state: State<'_, Mutex<PreviewState>>,
     muted: bool,
 ) -> Result<(), String> {
     let app_state = state.lock().await.app_state.clone();
+    app_state.preview_muted.store(muted, Ordering::SeqCst);
     let sites = app_state.sites.read().await;
     for site in sites.values() {
         site.audio_bridge.set_muted(muted);

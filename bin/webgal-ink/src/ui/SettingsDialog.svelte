@@ -48,7 +48,9 @@
   let ffmpegStatus = $state<FfmpegEnvironmentStatus | null>(null);
   let ffmpegCheckError = $state('');
   let outputDirectoryError = $state('');
+  let screenshotDirectoryError = $state('');
   const exportDirectoryDraft = $derived(settings.videoExportLocation.directory);
+  const screenshotDirectoryDraft = $derived(settings.screenshotLocation.directory);
   let videoStatusCheckInProgress = false;
   let ffmpegCheckInProgress = false;
 
@@ -93,38 +95,67 @@
     }
   }
 
-  function patchVideoExportLocation(changes: Partial<VideoExportLocationPreferences>): void {
-    patch({ videoExportLocation: { ...settings.videoExportLocation, ...changes } });
+  type ExportLocationField = 'videoExportLocation' | 'screenshotLocation';
+
+  function patchExportLocation(field: ExportLocationField, changes: Partial<VideoExportLocationPreferences>): void {
+    patch({ [field]: { ...settings[field], ...changes } });
   }
 
-  async function pickVideoExportDirectory(): Promise<void> {
-    outputDirectoryError = '';
+  async function pickExportLocationDirectory(
+    field: ExportLocationField,
+    title: string,
+    setError: (message: string) => void
+  ): Promise<void> {
+    setError('');
     try {
       const selected = await open({
-        title: '选择默认视频导出目录',
+        title,
         directory: true,
         multiple: false,
-        defaultPath: settings.videoExportLocation.directory || undefined,
+        defaultPath: settings[field].directory || undefined,
       });
       if (typeof selected !== 'string') return;
-      patchVideoExportLocation({ mode: 'custom', directory: selected });
+      patchExportLocation(field, { mode: 'custom', directory: selected });
     } catch (error) {
-      outputDirectoryError = String(error);
+      setError(String(error));
     }
   }
 
-  async function changeOutputDirectoryMode(mode: 'project' | 'custom'): Promise<void> {
-    if (mode === 'custom' && !settings.videoExportLocation.directory.trim()) {
-      outputDirectoryError = '';
+  async function changeExportLocationMode(
+    field: ExportLocationField,
+    mode: 'project' | 'custom',
+    setError: (message: string) => void
+  ): Promise<void> {
+    if (mode === 'custom' && !settings[field].directory.trim()) {
+      setError('');
       try {
-        patchVideoExportLocation({ mode, directory: await downloadDir() });
+        patchExportLocation(field, { mode, directory: await downloadDir() });
       } catch (error) {
-        outputDirectoryError = String(error);
+        setError(String(error));
       }
       return;
     }
-    outputDirectoryError = '';
-    patchVideoExportLocation({ mode });
+    setError('');
+    patchExportLocation(field, { mode });
+  }
+
+  const setOutputDirectoryError = (message: string) => (outputDirectoryError = message);
+  const setScreenshotDirectoryError = (message: string) => (screenshotDirectoryError = message);
+
+  function pickVideoExportDirectory(): Promise<void> {
+    return pickExportLocationDirectory('videoExportLocation', '选择默认视频导出目录', setOutputDirectoryError);
+  }
+
+  function changeOutputDirectoryMode(mode: 'project' | 'custom'): Promise<void> {
+    return changeExportLocationMode('videoExportLocation', mode, setOutputDirectoryError);
+  }
+
+  function pickScreenshotDirectory(): Promise<void> {
+    return pickExportLocationDirectory('screenshotLocation', '选择默认截图目录', setScreenshotDirectoryError);
+  }
+
+  function changeScreenshotDirectoryMode(mode: 'project' | 'custom'): Promise<void> {
+    return changeExportLocationMode('screenshotLocation', mode, setScreenshotDirectoryError);
   }
 
   async function pickCubismCore(): Promise<void> {
@@ -288,6 +319,40 @@
             </div>
           </section>
         {:else if appStore.settingsCategory === 'render'}
+          <section class="settings-group">
+            <h3>截图</h3>
+            <div class="settings-field">
+              <span class="settings-label">默认位置</span>
+              <div class="settings-export-location-row">
+                <Select
+                  value={settings.screenshotLocation.mode}
+                  options={OUTPUT_DIRECTORY_OPTIONS}
+                  className="settings-export-location-mode"
+                  title="选择默认截图目录策略"
+                  onchange={(next) => void changeScreenshotDirectoryMode(next as 'project' | 'custom')}
+                />
+                <div class="input-row">
+                  <input
+                    class="ui-input"
+                    readonly
+                    value={screenshotDirectoryDraft}
+                    disabled={settings.screenshotLocation.mode === 'project'}
+                    title={screenshotDirectoryDraft}
+                  />
+                  <Button
+                    icon="FolderOpen"
+                    title="选择默认截图目录"
+                    disabled={settings.screenshotLocation.mode === 'project'}
+                    onclick={() => void pickScreenshotDirectory()}
+                  />
+                </div>
+              </div>
+            </div>
+            {#if screenshotDirectoryError}
+              <p class="settings-inline-error" role="alert">{screenshotDirectoryError}</p>
+            {/if}
+          </section>
+
           <section class="settings-group">
             <h3>导出</h3>
             <div class="settings-field">

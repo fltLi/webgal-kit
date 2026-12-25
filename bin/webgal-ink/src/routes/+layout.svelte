@@ -33,6 +33,7 @@
   import { requestClose, windowCloseAllowed } from '../unsaved';
   import { hasIncompleteNovelTabs } from '../novel/close-confirm';
   import AppConfirmDialog from '../ui/AppConfirmDialog.svelte';
+  import AppToast from '../ui/AppToast.svelte';
   import PathDragGhost from '../ui/PathDragGhost.svelte';
   import TitleBar from '../ui/TitleBar.svelte';
   import UnsavedDialog from '../ui/UnsavedDialog.svelte';
@@ -214,4 +215,7 @@
 
   <!-- 拖拽路径时跟着指针的浮层 (见 `dnd/path-drag.svelte.ts`) -->
   <PathDragGhost />
+
+  <!-- 右下角应用级通知 (截图保存等操作结果) -->
+  <AppToast />
 </div>

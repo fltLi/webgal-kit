@@ -18,6 +18,7 @@ vi.mock('../src/commands/server', () => ({
   addStaticSite: mocks.addStaticSite,
   copyDirectory: vi.fn(),
   moveToTrash: vi.fn(),
+  removeStaticSite: vi.fn(),
   sendPreviewCommand: vi.fn(),
   setActivePreviewSession: vi.fn(),
   setEmbeddedPreviewLaunchId: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../src/state/store.svelte', () => ({
   },
 }));
 
+import { removeStaticSite } from '../src/commands/server';
 import { previewClient } from '../src/preview/client';
 
 describe('previewClient.ensureSite 的缓存身份', () => {
@@ -98,6 +100,15 @@ describe('previewClient.ensureSite 的缓存身份', () => {
   it('resetSite 之后重新注册', async () => {
     await previewClient.ensureSite('C:/games/alpha');
     previewClient.resetSite();
+    await previewClient.ensureSite('C:/games/alpha');
+    expect(mocks.addStaticSite).toHaveBeenCalledTimes(2);
+  });
+
+  it('releaseSite 回收后端站点并清空缓存', async () => {
+    vi.mocked(removeStaticSite).mockClear();
+    await previewClient.ensureSite('C:/games/alpha');
+    await previewClient.releaseSite();
+    expect(removeStaticSite).toHaveBeenCalledWith('site-1');
     await previewClient.ensureSite('C:/games/alpha');
     expect(mocks.addStaticSite).toHaveBeenCalledTimes(2);
   });

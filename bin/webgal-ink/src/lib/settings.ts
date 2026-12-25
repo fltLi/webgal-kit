@@ -106,6 +106,8 @@ export interface Settings {
   videoExport: VideoExportPreferences;
   /** 视频导出的默认目录策略; 与导出表单参数分开保存。 */
   videoExportLocation: VideoExportLocationPreferences;
+  /** 预览截图的默认保存目录策略; 口径与 `videoExportLocation` 一致。 */
+  screenshotLocation: VideoExportLocationPreferences;
 }
 
 /** v0.5.1 及以前的设置形状, 只用于读取老数据。 */
@@ -158,6 +160,10 @@ export const defaultSettings: Settings = {
     mode: 'project',
     directory: '',
   },
+  screenshotLocation: {
+    mode: 'project',
+    directory: '',
+  },
 };
 
 export function loadSettings(): Settings {
@@ -202,7 +208,8 @@ export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Sett
     recentProjects: normalizeRecentProjects(raw.recentProjects),
     templates: Array.isArray(raw.templates) ? raw.templates.filter(isTemplateEntry) : [],
     videoExport: normalizeVideoExport(raw.videoExport),
-    videoExportLocation: normalizeVideoExportLocation(raw.videoExportLocation),
+    videoExportLocation: normalizeExportLocation(raw.videoExportLocation, defaultSettings.videoExportLocation),
+    screenshotLocation: normalizeExportLocation(raw.screenshotLocation, defaultSettings.screenshotLocation),
   };
 }
 
@@ -254,8 +261,10 @@ function normalizeVideoExport(raw: unknown): VideoExportPreferences {
   };
 }
 
-function normalizeVideoExportLocation(raw: unknown): VideoExportLocationPreferences {
-  const defaults = defaultSettings.videoExportLocation;
+function normalizeExportLocation(
+  raw: unknown,
+  defaults: VideoExportLocationPreferences
+): VideoExportLocationPreferences {
   if (!raw || typeof raw !== 'object') return { ...defaults };
   const value = raw as Partial<VideoExportLocationPreferences>;
   // 目录不做白名单校验: 它可以是任意绝对路径, 只要求是字符串并在有值时用原文。

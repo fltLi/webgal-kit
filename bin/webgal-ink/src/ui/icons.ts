@@ -67,6 +67,7 @@
   | 'QuestionCircle'
   | 'RecordStop'
   | 'Rename'
+  | 'ScreenCut'
   | 'Search'
   | 'SelectAllOn'
   | 'Settings'
@@ -145,6 +146,7 @@ export const ICON_NAMES: readonly IconName[] = [
   'QuestionCircle',
   'RecordStop',
   'Rename',
+  'ScreenCut',
   'Search',
   'SelectAllOn',
   'Settings',
@@ -225,6 +227,7 @@ import playRaw from '@fluentui/svg-icons/icons/play_20_regular.svg?raw';
 import questionCircleRaw from '@fluentui/svg-icons/icons/question_circle_20_regular.svg?raw';
 import recordStopRaw from '@fluentui/svg-icons/icons/record_stop_20_regular.svg?raw';
 import renameRaw from '@fluentui/svg-icons/icons/rename_20_regular.svg?raw';
+import screenCutRaw from '@fluentui/svg-icons/icons/screen_cut_20_regular.svg?raw';
 import searchRaw from '@fluentui/svg-icons/icons/search_20_regular.svg?raw';
 import selectAllOnRaw from '@fluentui/svg-icons/icons/select_all_on_20_regular.svg?raw';
 import settingsRaw from '@fluentui/svg-icons/icons/settings_20_regular.svg?raw';
@@ -302,6 +305,7 @@ export const ICON_SVG: Record<IconName, string> = {
   QuestionCircle: questionCircleRaw,
   RecordStop: recordStopRaw,
   Rename: renameRaw,
+  ScreenCut: screenCutRaw,
   Search: searchRaw,
   SelectAllOn: selectAllOnRaw,
   Settings: settingsRaw,

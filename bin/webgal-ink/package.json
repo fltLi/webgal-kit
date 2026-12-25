@@ -15,7 +15,8 @@
     "format": "prettier --plugin=prettier-plugin-svelte --write \"src/**/*.{ts,svelte,css}\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \"*.{json,js,cjs,mjs,ts}\"",
     "format-check": "prettier --plugin=prettier-plugin-svelte --check \"src/**/*.{ts,svelte,css}\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \"*.{json,js,cjs,mjs,ts}\"",
     "dev": "vite dev",
-    "build": "vite build",
+    "build:screenshot-bridge": "bun scripts/build-screenshot-bridge.mjs",
+    "build": "bun run build:screenshot-bridge && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "dev:desktop": "bun install && bun run tauri dev"
@@ -42,6 +43,7 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-svelte": "^3.23.1",
     "globals": "^17.9.0",
+    "modern-screenshot": "^4.7.0",
     "prettier": "^3.9.6",
     "prettier-plugin-svelte": "^4.1.1",
     "svelte": "^5.57.2",

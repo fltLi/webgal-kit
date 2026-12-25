@@ -1021,6 +1021,112 @@ body.resizing {
   color: #f1707b;
 }
 
+/* 应用级右下角浮窗通知: Fluent 风格卡片, 位于状态栏上方不遮挡 */
+.app-toast {
+  position: fixed;
+  right: 16px;
+  /* 状态栏约 28px 高, 再留 16px 间距 */
+  bottom: 44px;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 8px 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--app-border);
+  background: var(--app-panel);
+  color: var(--app-fg);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.app-toast-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 1px;
+  color: #107c10;
+}
+
+.app-toast-error .app-toast-icon {
+  color: #c42b1c;
+}
+
+[data-theme='dark'] .app-toast-icon {
+  color: #6ccb5f;
+}
+
+[data-theme='dark'] .app-toast-error .app-toast-icon {
+  color: #f1707b;
+}
+
+.app-toast-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-toast-title {
+  font-weight: 600;
+  color: var(--app-fg);
+}
+
+.app-toast-detail {
+  margin-top: 4px;
+  color: var(--app-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.app-toast-action,
+.app-toast-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--app-muted);
+  cursor: pointer;
+}
+
+.app-toast-close:hover {
+  background: var(--app-hover);
+  color: var(--app-fg);
+}
+
+.app-toast-action {
+  color: #d13438;
+}
+
+.app-toast-action:hover:not(:disabled) {
+  background: rgba(209, 52, 56, 0.12);
+  color: #d13438;
+}
+
+[data-theme='dark'] .app-toast-action {
+  color: #f1707b;
+}
+
+[data-theme='dark'] .app-toast-action:hover:not(:disabled) {
+  background: rgba(241, 112, 123, 0.12);
+  color: #f1707b;
+}
+
+.app-toast-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* -------- 资源/场景浏览器 -------- */
 .resource-browser,
 .scene-browser {

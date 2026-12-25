@@ -21,6 +21,11 @@ export function addStaticSite(projectPath: string, enginePath?: string): Promise
   return invoke<string>('add_static_site', { projectPath, enginePath });
 }
 
+/** 回收静态站点 (关闭项目 / 切换引擎时释放注入桥与站点状态)。 */
+export function removeStaticSite(siteId: string): Promise<void> {
+  return invoke<void>('remove_static_site', { siteId });
+}
+
 /** 记录预览静音状态 (决定下次页面加载时注入脚本里的初始静音值)。 */
 export function setPreviewMuted(muted: boolean): Promise<void> {
   return invoke<void>('set_preview_muted', { muted });

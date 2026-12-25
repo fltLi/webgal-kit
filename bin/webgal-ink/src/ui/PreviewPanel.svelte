@@ -7,19 +7,30 @@
   完整启动流程。**16:9 横向画布**: 引擎在竖屏 iframe 内会把画面旋转 90°, 所以
   `preview-frame-wrap`(黑底 + 居中) → `preview-frame-box`(aspect-ratio 16/9) → iframe 两层都不能省。
   **静音走三条路** (`previewClient.setMuted` 写宿主状态、`postMessage` 通知已打开的页面、后端注入
-  脚本兜底), 只做一条就会"打开时还是响的"或"拨了开关不生效"; `previewMuted` 刻意不进站点注册的
-  依赖, 否则拨一次静音就整站重载。**全屏授权写在 iframe 的 `allow` 上** —— 跨源 iframe 默认拿不到
-  fullscreen, 引擎因此干脆不画全屏按钮。
+  脚本兜底), 只做一条就会"打开时还是响的"或"拨了开关不生效"; `previewMuted` 不进站点注册的
+  依赖 (引擎路径用 `$derived` 派生为字符串), 拨静音或改其他设置都不会重挂整站。**全屏授权写在
+  iframe 的 `allow` 上** —— 跨源 iframe 默认拿不到 fullscreen, 引擎因此干脆不画全屏按钮。
 -->
 
 <script lang="ts">
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { untrack } from 'svelte';
 
+  import { moveToTrash } from '../commands/server';
+  import { fs } from '../lib/fs';
+  import { joinPath } from '../lib/paths';
   import { createPreviewOutputSettingsMessage } from '../preview/audio-bridge';
   import { previewClient } from '../preview/client';
   import { createId, EDITOR_PREVIEW_PROTOCOL_V1_SUBPROTOCOL, SESSION_REGISTER_PREVIEW_TYPE } from '../preview/protocol';
+  import {
+    createPreviewScreenshotRequestMessage,
+    parsePreviewScreenshotResponse,
+    resolveScreenshotDirectory,
+    screenshotErrorText,
+    screenshotFileName,
+  } from '../preview/screenshot';
   import { actions, appStore } from '../state/store.svelte';
+  import { showToast } from '../state/toast.svelte';
   import Button from './Button.svelte';
   import Switch from './Switch.svelte';
 
@@ -39,6 +50,15 @@
   let frame: { url: string; key: string } | null = $state(null);
   let error = $state<string | null>(null);
   let iframe: HTMLIFrameElement | undefined = $state();
+  let screenshotBusy = $state(false);
+
+  /** 当前等待回包的截图请求; 同一时间只允许一个 (按钮在 busy 时禁用)。 */
+  let pendingScreenshot: {
+    id: string;
+    timer: ReturnType<typeof setTimeout>;
+    resolve: (png: ArrayBuffer) => void;
+    reject: (error: Error) => void;
+  } | null = null;
 
   /** 最近一次嵌入启动 id —— 与 iframe 内的引擎会话配对。 */
   let launchId = createId();
@@ -46,31 +66,33 @@
   const muted = $derived(appStore.settings.previewMuted);
   const ready = $derived(appStore.previewReady);
   const autoSync = $derived(appStore.settings.autoSyncPreview);
+  const projectPath = $derived(appStore.projectPath);
 
   /** 项目用哪个引擎: 项目绑定 → 引擎列表里的那一个 (与 `lib/engine` 的口径一致)。 */
-  function resolveEnginePath(): string | undefined {
-    const projectPath = appStore.projectPath;
-    if (!projectPath) return undefined;
+  function resolveEnginePath(currentProject: string | null): string | undefined {
+    if (!currentProject) return undefined;
     const binding = Object.entries(appStore.projectBindings).find(
-      ([key]) => key.replace(/\\/g, '/').toLowerCase() === projectPath.replace(/\\/g, '/').toLowerCase()
+      ([key]) => key.replace(/\\/g, '/').toLowerCase() === currentProject.replace(/\\/g, '/').toLowerCase()
     )?.[1];
     return appStore.settings.engines.find((engine) => engine.id === binding?.engineId)?.path;
   }
+
+  /*
+   * `enginePath` 是 primitive 派生值: `$derived` 只在值真正变化时向下游传播。这样任意设置改动
+   * 虽然会替换 `settings` 根对象, 只要没换引擎就不会重挂 iframe。
+   */
+  const enginePath = $derived(resolveEnginePath(projectPath));
 
   /*
    * 站点注册: 项目或引擎变化时重挂 iframe。
    *
    * `cancelled` 是必需的: 切项目时上一个 `ensureSite` 可能还在 await, 不加守卫就会用旧项目的
    * url 覆盖新项目的 iframe。
-   *
-   * 这里**不能**调 `resetSite()`: 这个 effect 会因为"任何设置变化"重跑 (它读了 `settings.engines`),
-   * 在此重置会让拨一次静音就整站重载。换项目能拿到正确站点靠的是 `ensureSite` **按 项目+引擎
-   * 记账**的缓存 (见 `preview/client.ts`)。
    */
   $effect(() => {
-    const projectPath = appStore.projectPath;
-    const enginePath = resolveEnginePath();
-    if (!projectPath) {
+    const project = projectPath;
+    const engine = enginePath;
+    if (!project) {
       frame = null;
       return;
     }
@@ -78,7 +100,7 @@
     let cancelled = false;
     void (async () => {
       try {
-        const url = await previewClient.ensureSite(projectPath, enginePath);
+        const url = await previewClient.ensureSite(project, engine);
         if (cancelled) return;
         if (!url) {
           error = '预览服务器启动失败';
@@ -127,8 +149,6 @@
 
   /**
    * 静音开关: 同时写宿主状态 (给之后打开的页面) 与通知当前页面。
-   *
-   * 现取 `muted` 而不是捕获闭包, 于是这个 effect 不依赖 `muted`, 也不会因为拨开关而重挂 iframe。
    */
   $effect(() => {
     void previewClient.setMuted(muted);
@@ -138,10 +158,7 @@
   $effect(() => {
     const current = frame;
     void ready;
-    postMuted(
-      untrack(() => muted),
-      current !== null
-    );
+    postMuted(muted, current !== null);
   });
 
   function postMuted(value: boolean, hasFrame: boolean): void {
@@ -150,6 +167,106 @@
     if (!win) return;
     win.postMessage(createPreviewOutputSettingsMessage(value), '*');
   }
+
+  function cancelPendingScreenshot(reason: string): void {
+    const pending = pendingScreenshot;
+    if (!pending) return;
+    pendingScreenshot = null;
+    clearTimeout(pending.timer);
+    pending.reject(new Error(reason));
+  }
+
+  /** 向 iframe 发截图请求; 回包由 `onMessage` 里的 `parsePreviewScreenshotResponse` 接住。 */
+  function requestScreenshot(win: Window): Promise<ArrayBuffer> {
+    return new Promise((resolve, reject) => {
+      cancelPendingScreenshot('截图请求已被替换');
+      const requestId = createId();
+      const timer = setTimeout(() => {
+        if (pendingScreenshot?.id !== requestId) return;
+        pendingScreenshot = null;
+        reject(new Error('截图超时'));
+      }, 45_000);
+      pendingScreenshot = { id: requestId, timer, resolve, reject };
+      try {
+        win.postMessage(createPreviewScreenshotRequestMessage(requestId), '*');
+      } catch (error) {
+        pendingScreenshot = null;
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  async function copyPngToClipboard(png: ArrayBuffer): Promise<void> {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      throw new Error('当前环境不支持复制图片到剪贴板');
+    }
+    const blob = new Blob([png], { type: 'image/png' });
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  }
+
+  async function captureScreenshot(): Promise<void> {
+    if (screenshotBusy || !ready) return;
+    const win = iframe?.contentWindow;
+    const currentProject = appStore.projectPath;
+    if (!win) {
+      showToast('error', '截图失败', '预览页面尚未就绪');
+      return;
+    }
+    if (!currentProject) {
+      showToast('error', '截图失败', '未打开项目');
+      return;
+    }
+
+    screenshotBusy = true;
+    try {
+      const png = await requestScreenshot(win);
+      const directory = resolveScreenshotDirectory(appStore.settings.screenshotLocation, currentProject);
+      await fs.mkdir(directory);
+      const destination = joinPath(directory, screenshotFileName(new Date()));
+      await fs.writeBytes(destination, new Uint8Array(png));
+
+      let clipboardError: unknown = null;
+      try {
+        await copyPngToClipboard(png);
+      } catch (error) {
+        clipboardError = error;
+      }
+
+      const action = {
+        label: '删除截图',
+        run: async () => {
+          try {
+            await moveToTrash(destination);
+          } catch (error) {
+            showToast('error', '删除截图失败', screenshotErrorText(error));
+          }
+        },
+      };
+      if (clipboardError) {
+        showToast(
+          'error',
+          '截图已保存，但复制到剪贴板失败',
+          `${destination}（${screenshotErrorText(clipboardError)}）`,
+          action
+        );
+      } else {
+        showToast('ok', '截图已复制并保存', destination, action);
+      }
+    } catch (error) {
+      showToast('error', '截图失败', screenshotErrorText(error));
+    } finally {
+      screenshotBusy = false;
+    }
+  }
+
+  /** iframe 重挂后旧页面的回包已经不可能到达, 把挂起的请求立即结束掉。 */
+  $effect(() => {
+    const current = frame;
+    return () => {
+      if (current) cancelPendingScreenshot('预览已刷新，截图已取消');
+    };
+  });
 
   /**
    * 引擎侧发起握手: 校验来源是同一个 iframe 再回应。
@@ -162,6 +279,19 @@
       if (!target || event.source !== target) return;
       const data = event.data as { type?: string; protocol?: string } | null;
       if (!data || typeof data !== 'object') return;
+
+      // 截图响应与引擎握手共用这个入口: 先按请求 id 配对, 不匹配就忽略
+      const screenshotResponse = parsePreviewScreenshotResponse(data);
+      if (screenshotResponse) {
+        const pending = pendingScreenshot;
+        if (pending && pending.id === screenshotResponse.requestId) {
+          pendingScreenshot = null;
+          clearTimeout(pending.timer);
+          if (screenshotResponse.ok) pending.resolve(screenshotResponse.png);
+          else pending.reject(new Error(screenshotResponse.error));
+        }
+        return;
+      }
 
       const embeddedLaunchId = launchId;
 
@@ -229,6 +359,14 @@
     <Button
       appearance="bare"
       iconSize={18}
+      icon="ScreenCut"
+      title={screenshotBusy ? '正在截取预览画面…' : '保存预览截图'}
+      disabled={!ready || screenshotBusy}
+      onclick={() => void captureScreenshot()}
+    />
+    <Button
+      appearance="bare"
+      iconSize={18}
       icon="Open"
       title="在浏览器中打开预览"
       disabled={!frame}
@@ -250,11 +388,7 @@
             title="WebGAL 预览"
             allow="autoplay; fullscreen"
             allowfullscreen
-            onload={() =>
-              postMuted(
-                untrack(() => muted),
-                true
-              )}
+            onload={() => postMuted(muted, true)}
           ></iframe>
         {/key}
       </div>

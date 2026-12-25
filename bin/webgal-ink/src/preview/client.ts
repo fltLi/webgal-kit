@@ -4,6 +4,7 @@
 
 import {
   addStaticSite,
+  removeStaticSite,
   sendPreviewCommand,
   setEmbeddedPreviewLaunchId,
   setPreviewMuted,
@@ -102,15 +103,34 @@ class PreviewClient {
 
     const server = await this.ensureServer();
     if (!server) return null;
+    const previousSiteId = this.siteId;
     const siteId = await addStaticSite(projectPath, enginePath ?? undefined);
     this.siteUrl = this.buildServeUrl(siteId, server);
     this.siteKey = key;
     this.siteId = siteId;
     useAppStore.getState().setPreview({ previewServerUrl: server, previewSiteId: siteId });
+    if (previousSiteId && previousSiteId !== siteId) void this.removeSite(previousSiteId);
     return this.siteUrl;
   }
 
-  /** 项目切换/关闭时清空站点缓存。 */
+  /** 回收后端站点; 失败只记日志, 不阻塞当前站点切换或关闭。 */
+  private async removeSite(siteId: string): Promise<void> {
+    try {
+      await removeStaticSite(siteId);
+    } catch (e) {
+      console.error('移除预览站点失败', e);
+    }
+  }
+
+  /** 项目切换/关闭时释放后端站点 (回收注入桥与站点状态) 并清空本地缓存。 */
+  async releaseSite(): Promise<void> {
+    const siteId = this.siteId;
+    this.resetSite();
+    if (!siteId) return;
+    await this.removeSite(siteId);
+  }
+
+  /** 清空站点缓存 (不发后端命令; 项目关闭/切引擎请用 `releaseSite`)。 */
   resetSite(): void {
     this.siteUrl = null;
     this.siteKey = null;

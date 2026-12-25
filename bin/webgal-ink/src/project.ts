@@ -231,7 +231,7 @@ export async function closeProject(): Promise<void> {
   await stopGitWatcher();
   stopDiskSync();
   voiceController.resetProject();
-  previewClient.resetSite();
+  await previewClient.releaseSite();
   if (projectPath) lspClient.changeWorkspaceFolders([], [projectPath]);
   useAppStore.getState().setProject(null);
 }
@@ -366,8 +366,8 @@ export async function switchProjectEngine(projectPath: string, engineId: string 
     useAppStore.getState().projectBindings,
     projectPath
   );
-  // 站点是按"项目 + 引擎"注册的, 缓存里那份还挂着旧引擎, 必须作废重注册
-  previewClient.resetSite();
+  // 站点是按"项目 + 引擎"注册的, 缓存里那份还挂着旧引擎, 必须先回收再重注册
+  await previewClient.releaseSite();
   await previewClient.ensureSite(projectPath, next?.path);
   useAppStore.getState().requestPreviewReload();
 }

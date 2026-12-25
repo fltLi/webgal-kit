@@ -152,4 +152,11 @@ describe('normalizeSettings', () => {
     expect(settings.videoExportLocation.mode).toBe('project');
     expect(settings.videoExportLocation.directory).toBe('');
   });
+
+  it('screenshotLocation 与 videoExportLocation 采用同一套规范化规则', () => {
+    const settings = normalizeSettings({ screenshotLocation: { mode: 'custom', directory: 'D:/shots' } });
+    expect(settings.screenshotLocation).toEqual({ mode: 'custom', directory: 'D:/shots' });
+    const fallback = normalizeSettings({ screenshotLocation: { mode: 'custom', directory: '' } });
+    expect(fallback.screenshotLocation).toEqual({ mode: 'project', directory: '' });
+  });
 });

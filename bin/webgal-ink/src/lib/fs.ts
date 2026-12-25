@@ -13,6 +13,7 @@ import {
   rename,
   stat,
   watch,
+  writeFile,
   writeTextFile,
 } from '@tauri-apps/plugin-fs';
 
@@ -93,6 +94,10 @@ export const fs = {
 
   async writeText(path: string, content: string): Promise<void> {
     await writeTextFile(path, content);
+  },
+
+  async writeBytes(path: string, content: Uint8Array): Promise<void> {
+    await writeFile(path, content);
   },
 
   async mkdir(path: string): Promise<void> {
