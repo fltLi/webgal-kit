@@ -332,7 +332,7 @@ impl Backend {
                 debug!(project = %project_path, path = %resource_path, "Updating resource");
 
                 let project = spawn_blocking({
-                    let fs = self.client.clone();
+                    let fs = self.file_system.clone();
                     let path = path.to_string();
                     move || {
                         let result = project.write().unwrap().insert(&resource_path, || {
@@ -609,7 +609,7 @@ impl LanguageServer for Backend {
 
         // 重置资源为磁盘内容
         let project = match spawn_blocking({
-            let fs = self.client.clone();
+            let fs = self.file_system.clone();
             let resource_path = resource_path.clone();
             move || {
                 let result = project.write().unwrap().insert(&resource_path, || {
