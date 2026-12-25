@@ -49,6 +49,11 @@ export interface VideoExportPreferences {
   resolution: string;
   fps: string;
   bitrate: string;
+  /** 视频编码格式: h264 / h265 / av1。 */
+  codec: string;
+  /** 是否启用硬件编码; 无可用硬件时界面禁用勾选框但仍保留该偏好。 */
+  hardwareEncoding: boolean;
+  /** 编码器: software / nvenc / qsv / amf / videotoolbox / mf。 */
   encoder: string;
   /** 导出内容: 视频+音频 / 仅视频 / 仅音频。 */
   content: 'video-audio' | 'video' | 'audio';
@@ -140,7 +145,9 @@ export const defaultSettings: Settings = {
     resolution: '1080',
     fps: '30',
     bitrate: '8000',
-    encoder: 'auto',
+    codec: 'h264',
+    hardwareEncoding: true,
+    encoder: 'software',
     content: 'video-audio',
     bgmVolume: '25',
     vocalVolume: '100',
@@ -226,6 +233,10 @@ function normalizeVideoExport(raw: unknown): VideoExportPreferences {
     value.content === 'video' || value.content === 'audio' || value.content === 'video-audio'
       ? value.content
       : defaults.content;
+  // 旧版本只区分 auto / ffmpeg, 都等价于软件编码; 未记录过硬件开关时按旧编码器选择推导。
+  const legacyEncoder = value.encoder === 'auto' || value.encoder === 'ffmpeg' ? 'software' : value.encoder;
+  const encoder = text(legacyEncoder, defaults.encoder, ['software', 'nvenc', 'qsv', 'amf', 'videotoolbox', 'mf']);
+  const hardwareEncoding = flag(value.hardwareEncoding, value.encoder !== 'software' && value.encoder !== 'ffmpeg');
   return {
     resolution: text(value.resolution, defaults.resolution, ['480', '720', '1080', '1440', '2160']),
     fps:
@@ -233,7 +244,9 @@ function normalizeVideoExport(raw: unknown): VideoExportPreferences {
         ? value.fps
         : defaults.fps,
     bitrate: text(value.bitrate, defaults.bitrate, ['4000', '8000', '16000']),
-    encoder: text(value.encoder, defaults.encoder, ['auto', 'ffmpeg']),
+    codec: text(value.codec, defaults.codec, ['h264', 'h265', 'av1']),
+    hardwareEncoding,
+    encoder,
     content,
     bgmVolume:
       typeof value.bgmVolume === 'string' && /^\d+$/.test(value.bgmVolume) && Number(value.bgmVolume) <= 100

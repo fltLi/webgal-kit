@@ -33,6 +33,8 @@ export interface ExportFormValues {
   resolution: string;
   fpsText: string;
   bitrate: string;
+  codec: string;
+  hardwareEncoding: boolean;
   encoder: string;
   fontScale: string;
   autoSpeedText: string;
@@ -62,7 +64,8 @@ export function buildExportOptions(
     resolution: Number(form.resolution),
     fps: normalizedFps(form.fpsText),
     bitrateKbps: Number(form.bitrate),
-    encoder: form.encoder,
+    codec: form.codec,
+    encoder: form.hardwareEncoding ? form.encoder : 'software',
     fontScale: Number(form.fontScale),
     autoSpeed: percent(form.autoSpeedText, 12),
     textSpeed: percent(form.textSpeedText, 24),
@@ -89,7 +92,9 @@ export function buildExportPreferences(
     resolution: form.resolution,
     fps: String(normalizedFps(form.fpsText)),
     bitrate: form.bitrate,
-    encoder: form.encoder,
+    codec: form.codec,
+    hardwareEncoding: form.hardwareEncoding,
+    encoder: form.hardwareEncoding ? form.encoder : 'software',
     content: form.contentMode as VideoExportPreferences['content'],
     bgmVolume: String(percent(form.bgmVolumeText, 25)),
     vocalVolume: String(percent(form.vocalVolumeText, 100)),

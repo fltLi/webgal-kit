@@ -27,11 +27,13 @@
     cancelVideoExport,
     exportVideo,
     isVideoExportCancelled,
+    videoExportEncoderCapabilities,
     videoExportErrorText,
     videoExportLogPath,
     videoExportPreflight,
     videoProjectInfo,
     videoRoutePreview,
+    type EncoderCapabilities,
     type RouteNode,
     type VideoExportOptions,
     type VideoExportPreflight,
@@ -55,6 +57,13 @@
     type ExportFormValues,
     type FxaaMode,
   } from '../lib/videoExportForm';
+  import {
+    codecOptions,
+    encoderOptions,
+    preferredHardwareEncoder,
+    resolveEncoderForCodec,
+    resolveVideoSelection,
+  } from '../lib/videoEncoder';
   import { routeChainText, stopReasonLabel } from '../lib/videoRoute';
   import type { VideoExportPreferences } from '../lib/settings';
   import { actions, appStore } from '../state/store.svelte';
@@ -70,11 +79,6 @@
   let { onClose }: { onClose: () => void } = $props();
 
   const projectPath = $derived(appStore.projectPath);
-
-  const ENCODER_OPTIONS = [
-    { value: 'auto', label: '自动' },
-    { value: 'ffmpeg', label: 'FFmpeg' },
-  ];
 
   const FXAA_OPTIONS = [
     { value: 'standard', label: 'FXAA 标准' },
@@ -153,8 +157,16 @@
   /* 数值参数用字符串草稿: 输入过程中允许暂时为空/越界, 提交时才夹到范围内。 */
   let fpsText = $state(stored.fps);
   let bitrate = $state(stored.bitrate);
+  let codec = $state(stored.codec);
+  /* 硬件编码偏好默认开启并落盘; 无可用硬件时只禁用勾选框, 不改写该偏好。 */
+  let hardwareEnabled = $state(stored.hardwareEncoding);
   let encoder = $state(stored.encoder);
-  /* 自动编码实际选中哪个后端由渲染器回调报告, 不能靠猜。 */
+  /* 本机 ffmpeg 的编码能力; 检测完成前不禁用任何选项。 */
+  let capabilities = $state<EncoderCapabilities | null>(null);
+  let capabilityError = $state('');
+  const codecSelectOptions = $derived(codecOptions(capabilities));
+  const encoderSelectOptions = $derived(encoderOptions(capabilities, codec));
+  /* 实际使用的编码器名由渲染器回调报告, 不能靠猜。 */
   let actualEncoder = $state('');
   /* 完成页的实测数据: 产物字节数与从产物反推的平均码率; 导出前是 0。 */
   let actualBytes = $state(0);
@@ -323,11 +335,25 @@
   /** 实测码率与产物大小: 只在拿到导出结果之后显示。 */
   const actualBitrateText = $derived(actualBitrateKbps > 0 ? `${actualBitrateKbps} kbps` : '');
   const actualSizeText = $derived(actualBytes > 0 ? formatBytes(actualBytes) : '');
-  const encoderLabel = $derived(ENCODER_OPTIONS.find((item) => item.value === encoder)?.label ?? encoder);
-  /** 配置栏写清楚"自动"到底优先用什么。 */
-  const encoderSummary = $derived(
-    encoder === 'auto' ? (actualEncoder ? `自动（${actualEncoder}）` : '自动（导出时探测）') : encoderLabel
-  );
+  const codecLabel = $derived(codecSelectOptions.find((item) => item.value === codec)?.label ?? codec);
+  const encoderLabel = $derived(encoderSelectOptions.find((item) => item.value === encoder)?.label ?? encoder);
+  const hardwarePreferred = $derived(preferredHardwareEncoder(capabilities, codec, encoder));
+  const hardwareBackendLabel = $derived.by(() => {
+    if (!hardwarePreferred) return '';
+    return encoderSelectOptions.find((item) => item.value === hardwarePreferred)?.label ?? hardwarePreferred;
+  });
+  const hardwareLabel = $derived.by(() => {
+    if (!capabilities) return capabilityError ? '硬件编码（无法检测）' : '硬件编码（检测中…）';
+    if (!hardwarePreferred) return '硬件编码（无可用硬件编码器）';
+    return `硬件编码（${hardwareBackendLabel}）`;
+  });
+  const hardwareTitle = $derived.by(() => {
+    if (!capabilities) return capabilityError ? '无法检测硬件编码能力' : '正在检测硬件编码能力…';
+    if (!hardwarePreferred) return `${codecLabel} 没有可用的硬件编码器`;
+    return `使用 ${hardwareBackendLabel}`;
+  });
+  /** 配置摘要写清楚格式与编码器; 导出后优先展示实际编码器名。 */
+  const encoderSummary = $derived(`${codecLabel} · ${actualEncoder ? actualEncoder : encoderLabel}`);
   const speedSummary = $derived(`文字 ${textSpeedText} · 自动 ${autoSpeedText}`);
   /* 分辨率只给高度预设; 画幅跟随 game/config.txt 的舞台宽高比。 */
   const resolutionChoices = $derived(resolutionOptions(stageWidth, stageHeight));
@@ -376,6 +402,8 @@
       resolution,
       fpsText,
       bitrate,
+      codec,
+      hardwareEncoding: hardwareEnabled,
       encoder,
       fontScale,
       autoSpeedText,
@@ -535,6 +563,7 @@
       void refresh();
     }
     void refreshLogPath();
+    void refreshEncoderCapabilities();
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', flushPreferences);
@@ -573,6 +602,32 @@
       // 无论成功失败，项目信息这一轮已经结束；字段错误可以开始显示。
       formReady = true;
     }
+  }
+
+  async function refreshEncoderCapabilities(): Promise<void> {
+    try {
+      const result = await videoExportEncoderCapabilities();
+      capabilities = result;
+      capabilityError = '';
+      const selection = resolveVideoSelection(result, codec, hardwareEnabled, encoder);
+      codec = selection.codec;
+      encoder = selection.encoder;
+    } catch (error) {
+      // 探测失败不拦导出: 实际退回软件编码, 但保留硬件编码偏好供下次探测恢复。
+      capabilityError = videoExportErrorText(error);
+      encoder = 'software';
+      pushOperationError(capabilityError);
+    }
+  }
+
+  function changeCodec(next: string): void {
+    codec = next;
+    encoder = resolveEncoderForCodec(capabilities, next, hardwareEnabled, encoder);
+  }
+
+  function changeHardwareEncoding(checked: boolean): void {
+    hardwareEnabled = checked;
+    encoder = resolveEncoderForCodec(capabilities, codec, checked, encoder);
   }
 
   async function refreshRoute(): Promise<void> {
@@ -1014,13 +1069,8 @@
             />
           </div>
           <div class="settings-field">
-            <span class="settings-label">编码</span>
-            <Select
-              value={encoder}
-              options={ENCODER_OPTIONS}
-              title="使用哪种编码后端"
-              onchange={(next) => (encoder = next)}
-            />
+            <span class="settings-label">格式</span>
+            <Select value={codec} options={codecSelectOptions} title="视频编码格式" onchange={changeCodec} />
           </div>
           <div class="settings-field">
             <span class="settings-label">抗锯齿</span>
@@ -1030,6 +1080,15 @@
               onchange={(next) => (fxaa = next as 'off' | 'standard' | 'fast' | 'ssaa2' | 'msaa4' | 'smaa')}
             />
           </div>
+        </div>
+        <div class="video-switches">
+          <Checkbox
+            checked={hardwareEnabled}
+            label={hardwareLabel}
+            disabled={!capabilities || !hardwarePreferred}
+            title={hardwareTitle}
+            onchange={changeHardwareEncoding}
+          />
         </div>
       </section>
 

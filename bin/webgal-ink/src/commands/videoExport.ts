@@ -82,6 +82,36 @@ export interface FfmpegEnvironmentStatus {
   error: string | null;
 }
 
+/** 单一硬件编码后端的检测结果。 */
+export interface HardwareCapability {
+  /** 硬件后端: nvenc / qsv / amf / videotoolbox / mf。 */
+  backend: string;
+  /** 映射到的 ffmpeg 编码器名, 如 `h264_nvenc`。 */
+  encoder: string;
+  /** 实测可用。 */
+  available: boolean;
+  /** 不可用原因 (截断后的 ffmpeg 日志); 可用时为 null。 */
+  reason: string | null;
+}
+
+/** 单一编码格式的检测结果。 */
+export interface CodecCapability {
+  /** 编码格式: h264 / h265 / av1。 */
+  codec: string;
+  /** 软件或任一硬件编码器可用。 */
+  available: boolean;
+  /** 实测可用的软件编码器名; 没有则为 null。 */
+  software: string | null;
+  /** 全部硬件后端及可用性。 */
+  hardware: HardwareCapability[];
+}
+
+/** 本机 ffmpeg 的视频编码能力。 */
+export interface EncoderCapabilities {
+  /** 每种格式的能力, 顺序固定 H.264 / H.265 / AV1。 */
+  codecs: CodecCapability[];
+}
+
 export interface VideoProjectInfo {
   scenes: string[];
   startScene: string;
@@ -117,6 +147,9 @@ export interface VideoExportOptions {
   resolution?: number;
   fps?: number;
   bitrateKbps?: number;
+  /** 视频编码格式: h264 / h265 / av1。 */
+  codec?: string;
+  /** 编码器: software / nvenc / qsv / amf / videotoolbox / mf。 */
   encoder?: string;
   includeAudio?: boolean;
   /** 用户设置的背景音乐音量 (0–100)。 */
@@ -194,6 +227,10 @@ export function videoExportStatus(): Promise<VideoExportStatus> {
 
 export function videoExportFfmpegStatus(): Promise<FfmpegEnvironmentStatus> {
   return invoke<FfmpegEnvironmentStatus>('video_export_ffmpeg_status');
+}
+
+export function videoExportEncoderCapabilities(): Promise<EncoderCapabilities> {
+  return invoke<EncoderCapabilities>('video_export_encoder_capabilities');
 }
 
 /** 导出日志的固定路径; 未启用视频导出时为 null。 */

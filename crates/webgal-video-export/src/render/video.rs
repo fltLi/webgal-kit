@@ -230,7 +230,7 @@ pub fn quad(
 mod tests {
     use std::path::Path;
 
-    use crate::media::ffmpeg::{VideoEncoder, VideoSpec};
+    use crate::media::ffmpeg::{VideoCodec, VideoEncoder, VideoEncoderChoice, VideoSpec};
 
     use super::*;
 
@@ -258,6 +258,8 @@ mod tests {
             height,
             fps_num: FPS,
             fps_den: 1,
+            codec: VideoCodec::H264,
+            encoder: VideoEncoderChoice::Software,
             bitrate_kbps: 8_000,
             audio_wav: None,
         };

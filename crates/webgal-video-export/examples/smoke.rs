@@ -8,7 +8,9 @@
 use std::path::PathBuf;
 
 use webgal_video_export::{
-    media::ffmpeg::{VideoEncoder, VideoSpec, ensure_ffmpeg, version},
+    media::ffmpeg::{
+        VideoCodec, VideoEncoder, VideoEncoderChoice, VideoSpec, ensure_ffmpeg, version,
+    },
     render::scene::{BackgroundKey, Meta, Scene, Transform},
     render::{SceneRenderer, scene_renderer::asset_path},
 };
@@ -70,6 +72,8 @@ fn main() -> anyhow::Result<()> {
             height,
             fps_num: fps,
             fps_den: 1,
+            codec: VideoCodec::H264,
+            encoder: VideoEncoderChoice::Software,
             bitrate_kbps: 2000,
             audio_wav: None,
         },

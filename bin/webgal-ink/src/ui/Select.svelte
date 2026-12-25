@@ -16,6 +16,10 @@
   export interface SelectOption {
     value: string;
     label: string;
+    /** 不可选项置灰且不可选。 */
+    disabled?: boolean;
+    /** 悬浮提示, 常用于说明不可用原因。 */
+    title?: string;
   }
 
   let {
@@ -96,7 +100,13 @@
         style={triggerWidth ? `width:${triggerWidth}px` : undefined}
       >
         {#each options as option (option.value)}
-          <Select.Item class="select-option" value={option.value} label={option.label}>
+          <Select.Item
+            class="select-option"
+            value={option.value}
+            label={option.label}
+            disabled={option.disabled}
+            title={option.title}
+          >
             {option.label}
           </Select.Item>
         {/each}

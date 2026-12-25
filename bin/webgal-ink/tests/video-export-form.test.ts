@@ -15,7 +15,9 @@ function form(partial: Partial<ExportFormValues> = {}): ExportFormValues {
     resolution: '1080',
     fpsText: '30',
     bitrate: '8000',
-    encoder: 'auto',
+    codec: 'h264',
+    hardwareEncoding: true,
+    encoder: 'software',
     fontScale: '1.15',
     autoSpeedText: '12',
     textSpeedText: '24',
@@ -59,7 +61,8 @@ describe('buildExportOptions', () => {
       resolution: 1080,
       fps: 30,
       bitrateKbps: 8000,
-      encoder: 'auto',
+      codec: 'h264',
+      encoder: 'software',
       fontScale: 1.15,
       autoSpeed: 12,
       textSpeed: 24,
@@ -108,6 +111,23 @@ describe('buildExportOptions', () => {
     expect(options.autoSpeed).toBe(0);
     expect(options.vocalVolume).toBe(100);
   });
+
+  it('编码格式与编码器原样提交', () => {
+    const options = buildExportOptions(form({ codec: 'h265', encoder: 'nvenc', hardwareEncoding: true }), {
+      selected: {},
+      stopped: [],
+    });
+    expect(options.codec).toBe('h265');
+    expect(options.encoder).toBe('nvenc');
+  });
+
+  it('关闭硬件编码时强制使用软件编码并持久化开关', () => {
+    const values = form({ encoder: 'nvenc', hardwareEncoding: false });
+    expect(buildExportOptions(values, { selected: {}, stopped: [] }).encoder).toBe('software');
+    const preferences = buildExportPreferences(values, { lockStartScene: true });
+    expect(preferences.hardwareEncoding).toBe(false);
+    expect(preferences.encoder).toBe('software');
+  });
 });
 
 describe('buildExportPreferences', () => {
@@ -120,7 +140,9 @@ describe('buildExportPreferences', () => {
       resolution: '1080',
       fps: '120',
       bitrate: '8000',
-      encoder: 'auto',
+      codec: 'h264',
+      hardwareEncoding: true,
+      encoder: 'software',
       content: 'video-audio',
       bgmVolume: '100',
       vocalVolume: '100',

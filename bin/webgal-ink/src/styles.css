@@ -6807,6 +6807,16 @@ input[type='number'].voice-control {
   background: var(--app-hover);
 }
 
+.select-option[data-disabled] {
+  color: var(--app-muted);
+  cursor: not-allowed;
+}
+
+.select-option[data-disabled][data-highlighted],
+.select-option[data-disabled][data-selected] {
+  background: transparent;
+}
+
 /* -------- SettingsDialog.svelte -------- */
 
 .settings-layout {

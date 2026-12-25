@@ -95,7 +95,9 @@ describe('normalizeSettings', () => {
         resolution: '480',
         fps: '60',
         bitrate: '16000',
-        encoder: 'ffmpeg',
+        codec: 'h265',
+        hardwareEncoding: true,
+        encoder: 'nvenc',
         content: 'audio',
         bgmVolume: '80',
         vocalVolume: '40',
@@ -112,6 +114,9 @@ describe('normalizeSettings', () => {
       videoExportLocation: { mode: 'custom', directory: 'D:/exports' },
     });
     expect(settings.videoExport.resolution).toBe('480');
+    expect(settings.videoExport.codec).toBe('h265');
+    expect(settings.videoExport.hardwareEncoding).toBe(true);
+    expect(settings.videoExport.encoder).toBe('nvenc');
     expect(settings.videoExport.content).toBe('audio');
     expect(settings.videoExport.bgmVolume).toBe('80');
     expect(settings.videoExport.vocalVolume).toBe('40');
@@ -125,6 +130,9 @@ describe('normalizeSettings', () => {
     const broken = normalizeSettings({
       videoExport: {
         resolution: '999',
+        codec: 'vp9',
+        hardwareEncoding: 'yes',
+        encoder: 'toaster',
         content: 'everything',
         figureSide: 'yolo',
         bgmVolume: '101',
@@ -135,6 +143,9 @@ describe('normalizeSettings', () => {
       videoExportLocation: { mode: 'invalid', directory: 42 } as never,
     });
     expect(broken.videoExport.resolution).toBe(defaultSettings.videoExport.resolution);
+    expect(broken.videoExport.codec).toBe(defaultSettings.videoExport.codec);
+    expect(broken.videoExport.hardwareEncoding).toBe(defaultSettings.videoExport.hardwareEncoding);
+    expect(broken.videoExport.encoder).toBe(defaultSettings.videoExport.encoder);
     expect(broken.videoExport.content).toBe(defaultSettings.videoExport.content);
     expect(broken.videoExport.figureSide).toBe(defaultSettings.videoExport.figureSide);
     expect(broken.videoExport.bgmVolume).toBe(defaultSettings.videoExport.bgmVolume);
@@ -143,6 +154,26 @@ describe('normalizeSettings', () => {
     expect(broken.videoExport.lockStartScene).toBe(defaultSettings.videoExport.lockStartScene);
     expect(broken.videoExportLocation.mode).toBe(defaultSettings.videoExportLocation.mode);
     expect(broken.videoExportLocation.directory).toBe(defaultSettings.videoExportLocation.directory);
+  });
+
+  it('旧的编码器取值 auto / ffmpeg 迁移为软件编码并推导硬件开关', () => {
+    const auto = normalizeSettings({ videoExport: { encoder: 'auto' } as never }).videoExport;
+    expect(auto.encoder).toBe('software');
+    expect(auto.hardwareEncoding).toBe(true);
+    const ffmpeg = normalizeSettings({ videoExport: { encoder: 'ffmpeg' } as never }).videoExport;
+    expect(ffmpeg.encoder).toBe('software');
+    expect(ffmpeg.hardwareEncoding).toBe(false);
+  });
+
+  it('硬件编码开关默认开启并缓存用户关闭后的值', () => {
+    expect(defaultSettings.videoExport.hardwareEncoding).toBe(true);
+    expect(normalizeSettings({}).videoExport.hardwareEncoding).toBe(true);
+    expect(normalizeSettings({ videoExport: { hardwareEncoding: false } as never }).videoExport.hardwareEncoding).toBe(
+      false
+    );
+    expect(normalizeSettings({ videoExport: { hardwareEncoding: true } as never }).videoExport.hardwareEncoding).toBe(
+      true
+    );
   });
 
   it('旧的全局导出目录不再跨项目复用', () => {

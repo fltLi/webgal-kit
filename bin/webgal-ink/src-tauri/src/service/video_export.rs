@@ -20,9 +20,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use webgal_video_export::api::{build_plan, route_preview, ExportOptions};
+use webgal_video_export::media::ffmpeg::{
+    encoder_capabilities, EncoderCapabilities, VideoCodec, VideoEncoderChoice,
+};
 use webgal_video_export::project::list_scenes;
 use webgal_video_export::render::{
-    from_plan, render, Callbacks, Encoder, FxaaMode, Preview, Progress, RenderOptions,
+    from_plan, render, Callbacks, FxaaMode, Preview, Progress, RenderOptions,
 };
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -257,6 +260,17 @@ pub async fn video_export_ffmpeg_status() -> Result<FfmpegEnvironmentStatus, Str
     })
     .await
     .map_err(|error| format!("检测 FFmpeg 失败: {error}"))
+}
+
+/// 探测本机 ffmpeg 可用的视频编码格式与硬件编码器。
+///
+/// 每个候选编码器都会用 3 帧小样真实编码校验, 结果在进程内缓存 (失败不缓存);
+/// 放到阻塞线程池避免占住 Tauri 的 IPC 线程。
+#[tauri::command]
+pub async fn video_export_encoder_capabilities() -> Result<EncoderCapabilities, String> {
+    tokio::task::spawn_blocking(|| encoder_capabilities(None).map_err(|error| error.to_string()))
+        .await
+        .map_err(|error| format!("检测视频编码器失败: {error}"))?
 }
 
 /// 失败页调用: 返回导出日志的固定路径, 由前端交给系统打开。
@@ -526,6 +540,10 @@ pub struct VideoExportOptions {
     pub resolution: Option<u32>,
     pub fps: Option<u32>,
     pub bitrate_kbps: Option<u32>,
+    /// 视频编码格式: `h264` / `h265` / `av1`; 缺省 h264。
+    pub codec: Option<String>,
+    /// 编码器: `software` / `nvenc` / `qsv` / `amf` / `videotoolbox` / `mf`;
+    /// 旧值 `auto` / `ffmpeg` 按软件编码兼容。
     pub encoder: Option<String>,
     pub include_audio: Option<bool>,
     /// 用户设置的背景音乐音量 (0–100)。
@@ -569,7 +587,8 @@ pub async fn video_route_preview(
 /// 前端选项 → 导出配置。导出与预检共用同一份映射, 避免两边口径漂移。
 struct ExportSetup {
     options: ExportOptions,
-    encoder: EncoderChoice,
+    codec: VideoCodec,
+    video_encoder: VideoEncoderChoice,
     bitrate_kbps: u32,
     audio_only: bool,
     fxaa: FxaaMode,
@@ -582,7 +601,8 @@ fn build_export_options(
 ) -> ExportSetup {
     let mut export_options = ExportOptions::new(project);
     export_options.start_scene = start_scene.filter(|scene| !scene.trim().is_empty());
-    let mut encoder = EncoderChoice::Auto;
+    let mut codec = VideoCodec::H264;
+    let mut video_encoder = VideoEncoderChoice::Software;
     let mut bitrate_kbps = 0;
     let mut audio_only = false;
     let mut fxaa = FxaaMode::Standard;
@@ -599,11 +619,12 @@ fn build_export_options(
         if let Some(bitrate) = config.bitrate_kbps {
             bitrate_kbps = bitrate;
         }
+        if let Some(value) = config.codec.as_deref() {
+            codec = VideoCodec::parse(value).unwrap_or(VideoCodec::H264);
+        }
         if let Some(value) = config.encoder.as_deref() {
-            encoder = match value {
-                "ffmpeg" => EncoderChoice::Ffmpeg,
-                _ => EncoderChoice::Auto,
-            };
+            video_encoder =
+                VideoEncoderChoice::parse(value).unwrap_or(VideoEncoderChoice::Software);
         }
         if let Some(enabled) = config.include_audio {
             export_options.config.include_audio = enabled;
@@ -660,7 +681,8 @@ fn build_export_options(
 
     ExportSetup {
         options: export_options,
-        encoder,
+        codec,
+        video_encoder,
         bitrate_kbps,
         audio_only,
         fxaa,
@@ -757,7 +779,8 @@ pub async fn export_video(
 
     let ExportSetup {
         options,
-        encoder,
+        codec,
+        video_encoder,
         bitrate_kbps,
         audio_only,
         fxaa,
@@ -777,7 +800,8 @@ pub async fn export_video(
     let job = RenderJob {
         options,
         output,
-        encoder,
+        codec,
+        video_encoder,
         bitrate_kbps,
         audio_only,
         fxaa,
@@ -827,18 +851,12 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 前端传进来的编码器选择; 与渲染器后端解耦。
-#[derive(Debug, Clone, Copy)]
-enum EncoderChoice {
-    Auto,
-    Ffmpeg,
-}
-
 /// 一次导出所需的全部参数(移动到阻塞任务里执行)。
 struct RenderJob {
     options: ExportOptions,
     output: PathBuf,
-    encoder: EncoderChoice,
+    codec: VideoCodec,
+    video_encoder: VideoEncoderChoice,
     bitrate_kbps: u32,
     audio_only: bool,
     fxaa: FxaaMode,
@@ -925,10 +943,8 @@ fn export_plan(
     let builder =
         from_plan(plan).map_err(|error| VideoExportError::new("plan_failed", error.to_string()))?;
     let mut options = RenderOptions::new(&job.output);
-    options.encoder = match job.encoder {
-        EncoderChoice::Auto => Encoder::Auto,
-        EncoderChoice::Ffmpeg => Encoder::Ffmpeg,
-    };
+    options.codec = job.codec;
+    options.video_encoder = job.video_encoder;
     options.audio_only = job.audio_only;
     options.bitrate_kbps = job.bitrate_kbps;
     options.fxaa = job.fxaa;

@@ -21,16 +21,65 @@ use serde::Serialize;
 use webgal_video_export::{
     api::{ExportOptions, build_plan},
     config::FigureSideMode,
+    media::ffmpeg::{VideoCodec, VideoEncoderChoice},
 };
 
-/// 视频编码后端
+/// 视频编码格式
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum CodecArg {
+    /// H.264 / AVC
+    #[default]
+    #[value(name = "h264", alias = "avc")]
+    H264,
+    /// H.265 / HEVC
+    #[value(name = "h265", alias = "hevc")]
+    H265,
+    /// AV1
+    Av1,
+}
+
+impl From<CodecArg> for VideoCodec {
+    fn from(value: CodecArg) -> Self {
+        match value {
+            CodecArg::H264 => Self::H264,
+            CodecArg::H265 => Self::H265,
+            CodecArg::Av1 => Self::Av1,
+        }
+    }
+}
+
+/// 视频编码器: 软件编码或硬件后端
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum EncoderArg {
-    /// 自动 (当前统一走 ffmpeg)
+    /// 软件编码 (libx264 / libx265 / AV1)
     #[default]
-    Auto,
-    /// 外部 ffmpeg
-    Ffmpeg,
+    #[value(alias = "auto", alias = "ffmpeg")]
+    Software,
+    /// NVIDIA NVENC
+    Nvenc,
+    /// Intel Quick Sync Video
+    Qsv,
+    /// AMD Advanced Media Framework
+    Amf,
+    /// Apple VideoToolbox
+    #[value(name = "videotoolbox")]
+    VideoToolbox,
+    /// Windows MediaFoundation
+    #[value(name = "mf", alias = "mediafoundation")]
+    Mf,
+}
+
+impl From<EncoderArg> for VideoEncoderChoice {
+    fn from(value: EncoderArg) -> Self {
+        match value {
+            EncoderArg::Software => Self::Software,
+            EncoderArg::Nvenc => Self::Nvenc,
+            EncoderArg::Qsv => Self::Qsv,
+            EncoderArg::Amf => Self::Amf,
+            EncoderArg::VideoToolbox => Self::VideoToolbox,
+            EncoderArg::Mf => Self::Mf,
+        }
+    }
 }
 
 /// 最终帧抗锯齿
@@ -96,8 +145,12 @@ pub struct VideoArgs {
     #[arg(long)]
     pub bitrate: Option<u32>,
 
-    /// 视频编码后端
-    #[arg(long, value_enum, default_value = "auto")]
+    /// 视频编码格式 (h264 / h265 / av1)
+    #[arg(long, value_enum, default_value = "h264")]
+    pub codec: CodecArg,
+
+    /// 视频编码器 (software / nvenc / qsv / amf / videotoolbox / mf)
+    #[arg(long, value_enum, default_value = "software")]
     pub encoder: EncoderArg,
 
     /// 只导出音轨 (WAV)
@@ -411,7 +464,7 @@ impl VideoProgress {
 
 fn render_video(args: &VideoArgs, options: ExportOptions) -> Result<i32> {
     use webgal_video_export::render::{
-        Callbacks, Encoder, FxaaMode, RenderOptions, Status, from_plan, render,
+        Callbacks, FxaaMode, RenderOptions, Status, from_plan, render,
     };
 
     let output = args.output.clone().unwrap_or_else(|| default_output(args));
@@ -426,10 +479,8 @@ fn render_video(args: &VideoArgs, options: ExportOptions) -> Result<i32> {
     let builder = from_plan(&plan).context("无法把导出计划交给渲染器")?;
 
     let mut render_options = RenderOptions::new(&output);
-    render_options.encoder = match args.encoder {
-        EncoderArg::Auto => Encoder::Auto,
-        EncoderArg::Ffmpeg => Encoder::Ffmpeg,
-    };
+    render_options.codec = args.codec.into();
+    render_options.video_encoder = args.encoder.into();
     render_options.audio_only = args.audio_only;
     render_options.bitrate_kbps = args.bitrate.unwrap_or(0);
     render_options.fxaa = match args.fxaa {

@@ -2019,7 +2019,7 @@ fn image_quad(
 #[cfg(test)]
 mod tests {
     use crate::{
-        media::ffmpeg::{VideoEncoder, VideoSpec},
+        media::ffmpeg::{VideoCodec, VideoEncoder, VideoEncoderChoice, VideoSpec},
         render::scene::{
             BackgroundKey, BlendMode, BlinkConfig, ChoiceOption, ChoiceSegment, FigureKey,
             FigureTrack, FocusConfig, IntroSegment, Meta, ParticleKind, ParticleSegment, Scene,
@@ -2357,6 +2357,8 @@ mod tests {
                 height: 64,
                 fps_num: 30,
                 fps_den: 1,
+                codec: VideoCodec::H264,
+                encoder: VideoEncoderChoice::Software,
                 bitrate_kbps: 0,
                 audio_wav: None,
             },

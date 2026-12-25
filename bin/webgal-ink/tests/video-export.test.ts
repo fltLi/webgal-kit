@@ -6,7 +6,12 @@ const invoke = vi.hoisted(() => vi.fn());
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-import { exportVideo, importCubismCore, videoExportStatus } from '../src/commands/videoExport';
+import {
+  exportVideo,
+  importCubismCore,
+  videoExportEncoderCapabilities,
+  videoExportStatus,
+} from '../src/commands/videoExport';
 
 describe('exportVideo', () => {
   beforeEach(() => {
@@ -51,5 +56,11 @@ describe('视频导出组件状态', () => {
     expect(invoke).toHaveBeenCalledWith('import_cubism_core', {
       source: 'C:\\dll\\Live2DCubismCore.dll',
     });
+  });
+
+  it('编码能力检测不带参数', async () => {
+    invoke.mockResolvedValue({ codecs: [] });
+    await videoExportEncoderCapabilities();
+    expect(invoke).toHaveBeenCalledWith('video_export_encoder_capabilities');
   });
 });

@@ -6,10 +6,11 @@
 //! 等待子进程并收集错误日志, 不解析容器与编码格式。用户自装 ffmpeg, 不做下载。
 
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::ChildStdin,
+    sync::OnceLock,
 };
 
 use ffmpeg_sidecar::{
@@ -17,6 +18,7 @@ use ffmpeg_sidecar::{
     event::{FfmpegEvent, LogLevel},
     version::ffmpeg_version,
 };
+use serde::{Deserialize, Serialize};
 
 use super::{MediaError, Result};
 
@@ -33,6 +35,418 @@ pub struct MediaInfo {
     pub video_size: Option<(u32, u32)>,
     /// 是否含音频流; 视频文件可能没有音轨, 解码前据此跳过。
     pub audio_stream: bool,
+}
+
+/// 视频编码格式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoCodec {
+    /// H.264 / AVC。
+    #[default]
+    H264,
+    /// H.265 / HEVC。
+    #[serde(alias = "hevc")]
+    H265,
+    /// AV1。
+    Av1,
+}
+
+impl VideoCodec {
+    /// 全部受支持的格式 (固定顺序, 供能力探测与 UI 枚举)。
+    pub const ALL: [Self; 3] = [Self::H264, Self::H265, Self::Av1];
+
+    /// 配置与命令行使用的短名。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::H265 => "h265",
+            Self::Av1 => "av1",
+        }
+    }
+
+    /// 解析短名; 兼容 `hevc`。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "h264" | "avc" => Some(Self::H264),
+            "h265" | "hevc" => Some(Self::H265),
+            "av1" => Some(Self::Av1),
+            _ => None,
+        }
+    }
+
+    /// 面向用户展示的名称。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::H264 => "H.264",
+            Self::H265 => "H.265",
+            Self::Av1 => "AV1",
+        }
+    }
+
+    /// 软件编码器候选 (按优先级); 实际选用 ffmpeg 提供的第一个。
+    fn software_candidates(self) -> &'static [&'static str] {
+        match self {
+            Self::H264 => &["libx264"],
+            Self::H265 => &["libx265"],
+            // SVT-AV1 更快; 常见 GPL 构建没有它时退回 libaom-av1。
+            Self::Av1 => &["libsvtav1", "libaom-av1"],
+        }
+    }
+}
+
+/// 硬件视频编码后端。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HardwareBackend {
+    /// NVIDIA NVENC。
+    Nvenc,
+    /// Intel Quick Sync Video。
+    Qsv,
+    /// AMD Advanced Media Framework。
+    Amf,
+    /// Apple VideoToolbox。
+    VideoToolbox,
+    /// Windows MediaFoundation。
+    #[serde(rename = "mf")]
+    MediaFoundation,
+}
+
+impl HardwareBackend {
+    /// 固定顺序的全部硬件后端。
+    pub const ALL: [Self; 5] = [
+        Self::Nvenc,
+        Self::Qsv,
+        Self::Amf,
+        Self::VideoToolbox,
+        Self::MediaFoundation,
+    ];
+
+    /// 配置与命令行使用的短名。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nvenc => "nvenc",
+            Self::Qsv => "qsv",
+            Self::Amf => "amf",
+            Self::VideoToolbox => "videotoolbox",
+            Self::MediaFoundation => "mf",
+        }
+    }
+
+    /// 解析短名。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "nvenc" => Some(Self::Nvenc),
+            "qsv" => Some(Self::Qsv),
+            "amf" => Some(Self::Amf),
+            "videotoolbox" => Some(Self::VideoToolbox),
+            "mf" | "mediafoundation" => Some(Self::MediaFoundation),
+            _ => None,
+        }
+    }
+
+    /// 面向用户展示的名称。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nvenc => "NVIDIA NVENC",
+            Self::Qsv => "Intel QSV",
+            Self::Amf => "AMD AMF",
+            Self::VideoToolbox => "Apple VideoToolbox",
+            Self::MediaFoundation => "Windows MediaFoundation",
+        }
+    }
+
+    /// 该后端在指定格式下对应的 ffmpeg 编码器名。
+    pub fn encoder_name(self, codec: VideoCodec) -> &'static str {
+        match (self, codec) {
+            (Self::Nvenc, VideoCodec::H264) => "h264_nvenc",
+            (Self::Nvenc, VideoCodec::H265) => "hevc_nvenc",
+            (Self::Nvenc, VideoCodec::Av1) => "av1_nvenc",
+            (Self::Qsv, VideoCodec::H264) => "h264_qsv",
+            (Self::Qsv, VideoCodec::H265) => "hevc_qsv",
+            (Self::Qsv, VideoCodec::Av1) => "av1_qsv",
+            (Self::Amf, VideoCodec::H264) => "h264_amf",
+            (Self::Amf, VideoCodec::H265) => "hevc_amf",
+            (Self::Amf, VideoCodec::Av1) => "av1_amf",
+            (Self::VideoToolbox, VideoCodec::H264) => "h264_videotoolbox",
+            (Self::VideoToolbox, VideoCodec::H265) => "hevc_videotoolbox",
+            (Self::VideoToolbox, VideoCodec::Av1) => "av1_videotoolbox",
+            (Self::MediaFoundation, VideoCodec::H264) => "h264_mf",
+            (Self::MediaFoundation, VideoCodec::H265) => "hevc_mf",
+            (Self::MediaFoundation, VideoCodec::Av1) => "av1_mf",
+        }
+    }
+}
+
+/// 编码器选择: 默认软件编码, 也可指定硬件后端。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoEncoderChoice {
+    /// 软件编码 (libx264 / libx265 / libsvtav1 / libaom-av1)。
+    #[default]
+    Software,
+    /// NVIDIA NVENC。
+    Nvenc,
+    /// Intel QSV。
+    Qsv,
+    /// AMD AMF。
+    Amf,
+    /// Apple VideoToolbox。
+    VideoToolbox,
+    /// Windows MediaFoundation。
+    #[serde(rename = "mf")]
+    Mf,
+}
+
+impl VideoEncoderChoice {
+    /// 配置与命令行使用的短名。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Software => "software",
+            Self::Nvenc => "nvenc",
+            Self::Qsv => "qsv",
+            Self::Amf => "amf",
+            Self::VideoToolbox => "videotoolbox",
+            Self::Mf => "mf",
+        }
+    }
+
+    /// 解析短名; 旧的 `auto` / `ffmpeg` 按软件编码兼容处理。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "software" | "auto" | "ffmpeg" => Some(Self::Software),
+            "nvenc" => Some(Self::Nvenc),
+            "qsv" => Some(Self::Qsv),
+            "amf" => Some(Self::Amf),
+            "videotoolbox" => Some(Self::VideoToolbox),
+            "mf" | "mediafoundation" => Some(Self::Mf),
+            _ => None,
+        }
+    }
+
+    /// 对应的硬件后端; 软件编码返回 `None`。
+    pub fn hardware_backend(self) -> Option<HardwareBackend> {
+        match self {
+            Self::Software => None,
+            Self::Nvenc => Some(HardwareBackend::Nvenc),
+            Self::Qsv => Some(HardwareBackend::Qsv),
+            Self::Amf => Some(HardwareBackend::Amf),
+            Self::VideoToolbox => Some(HardwareBackend::VideoToolbox),
+            Self::Mf => Some(HardwareBackend::MediaFoundation),
+        }
+    }
+}
+
+/// ffmpeg 的视频编码能力 (按格式分组)。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncoderCapabilities {
+    /// 每种格式的能力, 固定顺序 H.264 / H.265 / AV1。
+    pub codecs: Vec<CodecCapability>,
+}
+
+/// 单一编码格式的能力。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodecCapability {
+    /// 编码格式。
+    pub codec: VideoCodec,
+    /// 软件或任一硬件编码器实测可用。
+    pub available: bool,
+    /// 实测可用的软件编码器名; 没有则为 `None`。
+    pub software: Option<String>,
+    /// 所有硬件后端; 不可用项保留并附原因, 供 UI 禁用。
+    pub hardware: Vec<HardwareCapability>,
+}
+
+/// 单一硬件后端的能力。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareCapability {
+    /// 硬件后端。
+    pub backend: HardwareBackend,
+    /// 映射到的 ffmpeg 编码器名。
+    pub encoder: String,
+    /// 实测可用。
+    pub available: bool,
+    /// 不可用原因 (截断后的 ffmpeg 日志); 可用时为 `None`。
+    pub reason: Option<String>,
+}
+
+/// PATH 中 ffmpeg 的能力探测缓存; 探测失败不缓存, 装好驱动后可重试。
+static PATH_CAPABILITIES: OnceLock<EncoderCapabilities> = OnceLock::new();
+
+/// 探测 ffmpeg 的视频编码能力; `ffmpeg` 为 `None` 时结果按 PATH 进程缓存。
+///
+/// 每个候选编码器都会做一次 3 帧真实编码校验: `-encoders` 只说明编译器启用了它,
+/// 不代表运行期设备/驱动可用 (例如 NVENC 缺动态库, MediaFoundation 初始化成功后才在
+/// 提交帧时失败)。探测所有后端可能耗时 1–2 秒, 调用方应放到后台线程或按需调用。
+pub fn encoder_capabilities(ffmpeg: Option<&Path>) -> Result<EncoderCapabilities> {
+    if ffmpeg.is_none()
+        && let Some(cached) = PATH_CAPABILITIES.get()
+    {
+        return Ok(cached.clone());
+    }
+    let capabilities = probe_encoder_capabilities(ffmpeg)?;
+    if ffmpeg.is_none() {
+        let _ = PATH_CAPABILITIES.set(capabilities.clone());
+    }
+    Ok(capabilities)
+}
+
+/// 强制重新探测编码能力 (不读写缓存)。
+pub fn probe_encoder_capabilities(ffmpeg: Option<&Path>) -> Result<EncoderCapabilities> {
+    ensure_ffmpeg(ffmpeg)?;
+    let listed = list_video_encoders(ffmpeg)?;
+    let mut codecs = Vec::with_capacity(VideoCodec::ALL.len());
+    for codec in VideoCodec::ALL {
+        let software = codec
+            .software_candidates()
+            .iter()
+            .copied()
+            .find(|encoder| listed.contains(*encoder) && probe_encoder(ffmpeg, encoder).is_ok())
+            .map(str::to_owned);
+        let mut hardware = Vec::with_capacity(HardwareBackend::ALL.len());
+        for backend in HardwareBackend::ALL {
+            let encoder = backend.encoder_name(codec);
+            let (available, reason) = if !listed.contains(encoder) {
+                (false, Some("ffmpeg 未提供该编码器".to_owned()))
+            } else {
+                match probe_encoder(ffmpeg, encoder) {
+                    Ok(()) => (true, None),
+                    Err(error) => (false, Some(truncate_reason(&error.to_string()))),
+                }
+            };
+            hardware.push(HardwareCapability {
+                backend,
+                encoder: encoder.to_owned(),
+                available,
+                reason,
+            });
+        }
+        let available = software.is_some() || hardware.iter().any(|item| item.available);
+        codecs.push(CodecCapability {
+            codec,
+            available,
+            software,
+            hardware,
+        });
+    }
+    Ok(EncoderCapabilities { codecs })
+}
+
+/// 列出 ffmpeg 支持的全部视频编码器名。
+fn list_video_encoders(ffmpeg: Option<&Path>) -> Result<HashSet<String>> {
+    let mut command = command(ffmpeg);
+    command.hide_banner().arg("-encoders");
+    let output = capture_stdout(&mut command)?;
+    Ok(parse_encoder_names(&String::from_utf8_lossy(&output)))
+}
+
+/// 解析 `ffmpeg -encoders` 的输出, 只收取视频编码器 (标志位以 `V` 开头)。
+fn parse_encoder_names(output: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut listing = false;
+    for line in output.lines() {
+        let line = line.trim();
+        if line.starts_with("------") {
+            listing = true;
+            continue;
+        }
+        if !listing {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let Some(flags) = fields.next() else {
+            continue;
+        };
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        if flags.starts_with('V') {
+            names.insert(name.to_owned());
+        }
+    }
+    names
+}
+
+/// 用 3 帧真实编码验证一个编码器在当前机器上可用; 失败返回 ffmpeg 日志尾。
+fn probe_encoder(ffmpeg: Option<&Path>, encoder: &str) -> Result<()> {
+    let mut command = command(ffmpeg);
+    // 硬件编码器可能在初始化后才在提交帧时失败，必须真的编码几帧并检查退出码。
+    command
+        .hide_banner()
+        .args(["-loglevel", "error", "-xerror"]);
+    command.args([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=256x256:r=30:d=0.2",
+        "-frames:v",
+        "3",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        encoder,
+        "-b:v",
+        "2000k",
+        "-an",
+        "-f",
+        "null",
+        "-",
+    ]);
+    capture_stdout(&mut command).map(|_| ())
+}
+
+/// 不可用原因最多保留的字符数, 避免把整段 ffmpeg 日志塞进配置。
+const REASON_MAX_CHARS: usize = 160;
+
+/// 把多行 ffmpeg 错误折叠成单行并限制长度。
+fn truncate_reason(text: &str) -> String {
+    let single_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.chars().count() <= REASON_MAX_CHARS {
+        return single_line;
+    }
+    let mut truncated: String = single_line.chars().take(REASON_MAX_CHARS).collect();
+    truncated.push('…');
+    truncated
+}
+
+/// 把编码格式 + 编码器选择解析成实际使用的 ffmpeg 编码器名。
+///
+/// 软件编码按候选顺序选用 ffmpeg 提供的第一个; 显式硬件后端要求 ffmpeg 提供对应
+/// 编码器, 但运行期是否可用仍由实际编码进程决定 (能力检测见 [`encoder_capabilities`])。
+pub fn resolve_encoder_name(
+    codec: VideoCodec,
+    choice: VideoEncoderChoice,
+    ffmpeg: Option<&Path>,
+) -> Result<&'static str> {
+    let listed = list_video_encoders(ffmpeg)?;
+    match choice.hardware_backend() {
+        Some(backend) => {
+            let encoder = backend.encoder_name(codec);
+            if listed.contains(encoder) {
+                Ok(encoder)
+            } else {
+                Err(MediaError::InvalidConfig(format!(
+                    "ffmpeg 未提供 {} 的 {} 编码器 ({encoder})",
+                    codec.label(),
+                    backend.label()
+                )))
+            }
+        }
+        None => codec
+            .software_candidates()
+            .iter()
+            .copied()
+            .find(|encoder| listed.contains(*encoder))
+            .ok_or_else(|| {
+                MediaError::InvalidConfig(format!(
+                    "ffmpeg 缺少 {} 软件编码器 ({})",
+                    codec.label(),
+                    codec.software_candidates().join(" / ")
+                ))
+            }),
+    }
 }
 
 /// 确认 ffmpeg 可用 (显式路径优先)。
@@ -175,6 +589,43 @@ pub fn probe(path: &Path, ffmpeg: Option<&Path>) -> Result<MediaInfo> {
 /// 未指定码率时的默认值 (kbps); [`VideoSpec::bitrate_kbps`] 为 0 时使用。
 pub const DEFAULT_BITRATE_KBPS: u32 = 8000;
 
+/// 组装视频编码参数: 编码器、像素格式、GOP、色彩标记、码率与封装标签。
+fn video_encoding_args(
+    codec: VideoCodec,
+    encoder_name: &str,
+    gop: u32,
+    bitrate_kbps: u32,
+) -> Vec<String> {
+    let mut args = vec![
+        "-c:v".to_owned(),
+        encoder_name.to_owned(),
+        "-pix_fmt".to_owned(),
+        "yuv420p".to_owned(),
+        "-g".to_owned(),
+        gop.to_string(),
+        "-color_primaries".to_owned(),
+        "bt709".to_owned(),
+        "-color_trc".to_owned(),
+        "bt709".to_owned(),
+        "-colorspace".to_owned(),
+        "bt709".to_owned(),
+        "-color_range".to_owned(),
+        "tv".to_owned(),
+    ];
+    if codec == VideoCodec::H265 {
+        // H.265 封装进 MP4 标记为 hvc1, 兼容 Apple 播放器。
+        args.extend(["-tag:v".to_owned(), "hvc1".to_owned()]);
+    }
+    // 未指定码率时用 8000 kbps, 而不是编码器各自的默认质量档位。
+    let bitrate_kbps = if bitrate_kbps == 0 {
+        DEFAULT_BITRATE_KBPS
+    } else {
+        bitrate_kbps
+    };
+    args.extend(["-b:v".to_owned(), format!("{bitrate_kbps}k")]);
+    args
+}
+
 /// 一次视频编码的参数。
 #[derive(Debug, Clone)]
 pub struct VideoSpec<'a> {
@@ -188,6 +639,10 @@ pub struct VideoSpec<'a> {
     pub fps_num: u32,
     /// 帧率分母。
     pub fps_den: u32,
+    /// 视频编码格式。
+    pub codec: VideoCodec,
+    /// 编码器选择 (软件或硬件后端)。
+    pub encoder: VideoEncoderChoice,
     /// 视频码率 (kbps); 0 表示编码器默认。
     pub bitrate_kbps: u32,
     /// 已混好的音频 WAV。
@@ -199,17 +654,19 @@ pub struct VideoEncoder {
     stdin: Option<ChildStdin>,
     log_thread: Option<std::thread::JoinHandle<(Option<std::process::ExitStatus>, Vec<String>)>>,
     frame_len: usize,
+    encoder_name: &'static str,
 }
 
 impl VideoEncoder {
-    /// 启动 ffmpeg 编码进程: stdin 收紧排 BGRA rawvideo, 输出 H.264/AAC MP4。
+    /// 启动 ffmpeg 编码进程: stdin 收紧排 BGRA rawvideo, 按指定格式/编码器输出 MP4。
     pub fn new(spec: &VideoSpec<'_>, ffmpeg: Option<&Path>) -> Result<Self> {
+        ensure_ffmpeg(ffmpeg)?;
         if spec.width == 0 || spec.height == 0 {
             return Err(MediaError::InvalidConfig("输出尺寸不能为 0".to_owned()));
         }
         if !spec.width.is_multiple_of(2) || !spec.height.is_multiple_of(2) {
             return Err(MediaError::InvalidConfig(format!(
-                "H.264 yuv420p 需要偶数宽高, 当前 {}x{}",
+                "yuv420p 输出需要偶数宽高, 当前 {}x{}",
                 spec.width, spec.height
             )));
         }
@@ -221,6 +678,7 @@ impl VideoEncoder {
         {
             std::fs::create_dir_all(parent)?;
         }
+        let encoder_name = resolve_encoder_name(spec.codec, spec.encoder, ffmpeg)?;
         let mut command = command(ffmpeg);
         command
             .overwrite()
@@ -238,29 +696,12 @@ impl VideoEncoder {
         let gop = ((spec.fps_num as f64) / (spec.fps_den as f64))
             .round()
             .max(1.0) as u32;
-        command.args([
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-g",
-            &gop.to_string(),
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-            "-colorspace",
-            "bt709",
-            "-color_range",
-            "tv",
-        ]);
-        // 未指定码率时用 8000 kbps, 而不是 libx264 的 CRF 默认值。
-        let bitrate_kbps = if spec.bitrate_kbps == 0 {
-            DEFAULT_BITRATE_KBPS
-        } else {
-            spec.bitrate_kbps
-        };
-        command.args(["-b:v", &format!("{bitrate_kbps}k")]);
+        command.args(video_encoding_args(
+            spec.codec,
+            encoder_name,
+            gop,
+            spec.bitrate_kbps,
+        ));
         if spec.audio_wav.is_some() {
             command.args(["-c:a", "aac", "-b:a", "192k", "-shortest"]);
         }
@@ -288,7 +729,13 @@ impl VideoEncoder {
             stdin: Some(stdin),
             log_thread: Some(log_thread),
             frame_len: (spec.width as usize) * (spec.height as usize) * 4,
+            encoder_name,
         })
+    }
+
+    /// 实际使用的 ffmpeg 编码器名 (如 `libx264` / `h264_nvenc`)。
+    pub fn encoder_name(&self) -> &str {
+        self.encoder_name
     }
 
     /// 写入一帧紧排 BGRA。
@@ -333,6 +780,108 @@ impl VideoEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_only_video_encoders_from_listing() {
+        let listing = "\
+Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D libx264              H.264 (codec h264)
+ A....D aac                  AAC
+ V..... h264_nvenc           NVIDIA NVENC H.264
+ V....D libaom-av1           libaom AV1
+";
+        let names = parse_encoder_names(listing);
+        assert!(names.contains("libx264"));
+        assert!(names.contains("h264_nvenc"));
+        assert!(names.contains("libaom-av1"));
+        assert!(!names.contains("aac"));
+        assert!(!names.contains("="));
+    }
+
+    #[test]
+    fn maps_every_codec_and_backend_to_an_encoder_name() {
+        for codec in VideoCodec::ALL {
+            assert!(!codec.software_candidates().is_empty());
+            for backend in HardwareBackend::ALL {
+                let name = backend.encoder_name(codec);
+                assert!(!name.is_empty());
+                assert_eq!(
+                    VideoEncoderChoice::parse(backend.as_str())
+                        .and_then(VideoEncoderChoice::hardware_backend),
+                    Some(backend)
+                );
+            }
+        }
+        assert_eq!(VideoCodec::parse("HEVC"), Some(VideoCodec::H265));
+        assert_eq!(
+            VideoEncoderChoice::parse("ffmpeg"),
+            Some(VideoEncoderChoice::Software)
+        );
+    }
+
+    #[test]
+    fn truncates_capability_reason() {
+        let text = "first line\nsecond line";
+        assert_eq!(truncate_reason(text), "first line second line");
+        let long = "x".repeat(REASON_MAX_CHARS + 10);
+        let reason = truncate_reason(&long);
+        assert_eq!(reason.chars().count(), REASON_MAX_CHARS + 1);
+        assert!(reason.ends_with('…'));
+    }
+
+    #[test]
+    fn capabilities_cover_all_codecs_and_match_probe() {
+        if ensure_ffmpeg(None).is_err() {
+            return;
+        }
+        let listed = list_video_encoders(None).expect("应能列出编码器");
+        let capabilities = probe_encoder_capabilities(None).expect("应能探测编码能力");
+        assert_eq!(capabilities.codecs.len(), VideoCodec::ALL.len());
+        for (capability, codec) in capabilities.codecs.iter().zip(VideoCodec::ALL) {
+            assert_eq!(capability.codec, codec);
+            assert_eq!(capability.hardware.len(), HardwareBackend::ALL.len());
+            let any_hardware = capability.hardware.iter().any(|item| item.available);
+            assert_eq!(
+                capability.available,
+                capability.software.is_some() || any_hardware
+            );
+        }
+        let h264 = &capabilities.codecs[0];
+        if listed.contains("libx264") {
+            assert_eq!(h264.software.as_deref(), Some("libx264"));
+        }
+        if listed.contains("libx264") {
+            assert_eq!(
+                resolve_encoder_name(VideoCodec::H264, VideoEncoderChoice::Software, None)
+                    .expect("应解析软件编码器"),
+                "libx264"
+            );
+        }
+    }
+
+    fn has_pair(args: &[String], key: &str, value: &str) -> bool {
+        args.windows(2)
+            .any(|pair| pair[0] == key && pair[1] == value)
+    }
+
+    #[test]
+    fn encoding_args_tag_h265_and_default_bitrate() {
+        let h264 = video_encoding_args(VideoCodec::H264, "libx264", 30, 0);
+        assert!(has_pair(&h264, "-c:v", "libx264"));
+        assert!(has_pair(&h264, "-g", "30"));
+        assert!(has_pair(&h264, "-b:v", "8000k"));
+        assert!(!h264.iter().any(|arg| arg == "hvc1"));
+        let h265 = video_encoding_args(VideoCodec::H265, "libx265", 60, 4000);
+        assert!(has_pair(&h265, "-tag:v", "hvc1"));
+        assert!(has_pair(&h265, "-b:v", "4000k"));
+        let av1 = video_encoding_args(VideoCodec::Av1, "libaom-av1", 30, 16_000);
+        assert!(!av1.iter().any(|arg| arg == "hvc1"));
+        assert!(has_pair(&av1, "-c:v", "libaom-av1"));
+        assert!(has_pair(&av1, "-b:v", "16000k"));
+    }
 
     #[test]
     fn probes_a_wav_duration() {

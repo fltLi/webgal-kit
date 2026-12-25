@@ -16,7 +16,7 @@ use image::ImageEncoder;
 
 use crate::{
     media::MediaError,
-    media::ffmpeg::{VideoEncoder, VideoSpec},
+    media::ffmpeg::{VideoCodec, VideoEncoder, VideoEncoderChoice, VideoSpec},
     plan::{
         AudioKind as PlanAudioKind, BlendMode as PlanBlendMode, BlinkConfig as PlanBlink,
         FocusConfig as PlanFocus, ParticleKind as PlanParticleKind, Plan,
@@ -141,8 +141,12 @@ pub struct RenderOptions {
     pub ffmpeg: Option<PathBuf>,
     /// 日志文件; None 时只写 stderr。
     pub log: Option<PathBuf>,
-    /// 编码后端。
+    /// 编码后端 (旧配置兼容字段; 当前统一走 ffmpeg)。
     pub encoder: Encoder,
+    /// 视频编码格式。
+    pub codec: VideoCodec,
+    /// 编码器选择 (软件或硬件后端)。
+    pub video_encoder: VideoEncoderChoice,
     /// 只导出音轨。
     pub audio_only: bool,
     /// 视频码率 (kbps); 0 表示编码器默认。
@@ -160,6 +164,8 @@ impl RenderOptions {
             ffmpeg: None,
             log: None,
             encoder: Encoder::Auto,
+            codec: VideoCodec::H264,
+            video_encoder: VideoEncoderChoice::Software,
             audio_only: false,
             bitrate_kbps: 0,
             fxaa: FxaaMode::Standard,
@@ -242,9 +248,6 @@ pub fn render(
         })?;
     }
     let profile = std::env::var_os("WEBGAL_RENDER_PROFILE").is_some();
-    if let Some(callback) = callbacks.encoder {
-        callback("ffmpeg");
-    }
 
     let width = scene.meta.output_w;
     let height = scene.meta.output_h;
@@ -328,12 +331,17 @@ pub fn render(
             height,
             fps_num,
             fps_den,
+            codec: options.codec,
+            encoder: options.video_encoder,
             bitrate_kbps: options.bitrate_kbps,
             audio_wav: audio_file.as_ref().map(|file| file.path()),
         },
         options.ffmpeg.as_deref(),
     )
     .map_err(map_media_error)?;
+    if let Some(callback) = callbacks.encoder {
+        callback(encoder.encoder_name());
+    }
 
     if profile {
         eprintln!("profile: encoder init {:?}", encoder_started.elapsed());
