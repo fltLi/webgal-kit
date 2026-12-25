@@ -408,8 +408,9 @@ impl<T> From<Folder<T>> for Vec<(String, Node<T>)> {
     }
 }
 
+/// 按路径段排序子节点
 fn sort_children<P: AsRef<str>, T>(children: &mut [(P, T)]) {
-    children.sort_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
+    children.sort_by(|(a, _), (b, _)| ancestors_of(a.as_ref()).cmp(ancestors_of(b.as_ref())));
 }
 
 fn find_diff_index<T, I1, I2>(iter1: I1, iter2: &mut Peekable<I2>) -> usize

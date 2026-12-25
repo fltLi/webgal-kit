@@ -126,6 +126,59 @@ fn from_vec_duplicate_paths_keep_last_and_replace() {
     assert_eq!(folder.get("a/b").and_then(|n| n.as_item()), Some(&3));
 }
 
+#[test]
+fn from_vec_sibling_file_and_directory_share_prefix() {
+    let data = vec![
+        ("anon/casual-2023.wmdl", 1),
+        ("anon/casual-2023/model.json", 2),
+        ("anon/casual-2023/with-glass.wmdl", 3),
+        ("anon/live_event_253_ur.wmdl", 4),
+        ("anon/live_event_253_ur/model.json", 5),
+    ];
+    let folder = Folder::from_vec(data);
+    assert_eq!(
+        folder.get("anon/casual-2023.wmdl").and_then(Node::as_item),
+        Some(&1)
+    );
+    assert_eq!(
+        folder
+            .get("anon/casual-2023/model.json")
+            .and_then(Node::as_item),
+        Some(&2)
+    );
+    assert_eq!(
+        folder
+            .get("anon/casual-2023/with-glass.wmdl")
+            .and_then(Node::as_item),
+        Some(&3)
+    );
+    assert_eq!(
+        folder
+            .get("anon/live_event_253_ur.wmdl")
+            .and_then(Node::as_item),
+        Some(&4)
+    );
+    assert_eq!(
+        folder
+            .get("anon/live_event_253_ur/model.json")
+            .and_then(Node::as_item),
+        Some(&5)
+    );
+
+    fn assert_sorted<T>(folder: &Folder<T>) {
+        let names: Vec<&str> = folder.iter().map(|(name, _)| name).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "同一目录下的子节点必须按名称有序");
+        for (_, node) in folder.iter() {
+            if let Node::Folder(child) = node {
+                assert_sorted(child);
+            }
+        }
+    }
+    assert_sorted(&folder);
+}
+
 // -------- util --------
 
 pub fn make_deep_path(depth: usize) -> String {
