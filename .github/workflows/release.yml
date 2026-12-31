@@ -126,6 +126,14 @@ jobs:
         working-directory: bin/webgal-ink
         run: bun install --frozen-lockfile
 
+      - name: Install SDK dependencies
+        working-directory: packages/webgal-ink-sdk
+        run: bun install --frozen-lockfile
+
+      - name: Install preset plugin dependencies
+        working-directory: packages/webgal-language-tools-plugin
+        run: bun install --frozen-lockfile
+
       # 用 --config 传版本号文件而不是命令行内联 JSON: 免得和 shell 引号打架。
       - name: Build Ink
         shell: pwsh

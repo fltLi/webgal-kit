@@ -15,7 +15,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"*.{json,js,cjs,mjs,ts}\"",
     "format-check": "prettier --check \"src/**/*.ts\" \"*.{json,js,cjs,mjs,ts}\"",
     "check": "bun run format-check && bun run lint && bun run type-check",
-    "build": "bun build src/worker.ts --outfile dist/worker.js --format esm --target browser --conditions browser"
+    "build": "bun run --cwd ../webgal-ink-sdk build && bun build src/worker.ts --outfile dist/worker.js --format esm --target browser --conditions browser"
   },
   "dependencies": {
     "@webgal/language-server": "0.3.0",
