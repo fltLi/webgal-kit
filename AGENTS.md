@@ -54,6 +54,8 @@
 | `bin/webgal-ink/src-tauri/` | Ink 后端（crate `webgal-ink`），Tauri command 与本地服务 |
 | `bin/webgal-kit` | 命令行工具（crate `webgal-kit`）：`lsp` / `check` / `format` / `snapshot` / `video` |
 | `packages/webgal-novel-preprocess` | 小说文本预处理（纯逻辑库） |
+| `packages/webgal-ink-sdk` | 插件 SDK（公开, 以 Git 引用、不发 npm）: 插件清单与配置 schema 契约、Worker 运行时; 当前只覆盖语言服务 |
+| `packages/webgal-language-tools-plugin` | 私有预置插件 (`private`): 把上游 `webgal-language-tools` 打成单个浏览器 Worker; 清单 `webgal-ink-plugin.json` 是唯一来源 |
 | `website/` | 宣传页（SvelteKit 静态站，预渲染），经 `.github/workflows/deploy.yml` 发布到 GitHub Pages |
 | `scripts/` | 仓库级 mjs 脚本（源码构成普查等） |
 
@@ -75,6 +77,9 @@ wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linu
   bun 只当包管理器与脚本运行器，别用 `bun --bun run`。
 - Tauri 构建要求 `bin/webgal-ink/dist` 存在（不在版本控制里）：先
   `bun run --cwd bin/webgal-ink build`，或放占位 `dist/index.html`。
+- 预置插件的 `dist/worker.js` 不在版本控制里，由 `bun run --cwd packages/webgal-language-tools-plugin build`
+  生成；Ink 的 `build` / `dev` 会先执行它，缺失时内置语言工具无法加载。SDK 由 Ink 的 `svelte.config.js`
+  别名直接引用源码，不需要先构建或发布。
 - 视频导出要求用户自装 `ffmpeg`（PATH 或 `--ffmpeg`）；Live2D 需要用户自备对应平台的
   `Live2DCubismCore` 动态库（Windows `.dll` / macOS `.dylib` / Linux `.so`）。
 - Tauri 的 Linux 系统依赖以 `ci.yml` 的 `Rust` job 为准。
@@ -84,11 +89,11 @@ wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linu
 根目录只做编排，所有命令都是薄封装：
 
 ```bash
-bun run install:all            # webgal-ink + novel-preprocess + website
-bun run check                  # TS 两模块 + website，不含 build（日常用这个）
+bun run install:all            # 各 TS 模块（含 SDK 与预置插件）+ website
+bun run check                  # TS 模块（含 SDK 与预置插件）+ website，不含 build（日常用这个）
 bun run check:full             # check + 各模块 build + rust fmt/clippy/test
 bun run format / format-check  # TS + website 格式化 / 校验
-bun run lint / type-check      # TS 两模块 + website
+bun run lint / type-check      # TS 模块（含 SDK 与预置插件）+ website
 bun run test                   # webgal-ink、novel-preprocess 与 website 的 vitest
 bun run build:web
 ```
@@ -140,6 +145,14 @@ cargo run -p webgal-kit -- video <项目> --dry-run   # 只编译计划
     供 `load_project` 使用；新增文件访问改这里，不要在命令里另写一套。
 11. **新增顶层模块目录**（新的 `bin/xxx` 或 `packages/xxx`）要接进根 `package.json` 的
     `install` / `check` / `build:web` 编排，否则本地与 CI 都不会检查它。
+12. **插件契约只在 SDK 定义**：清单类型、配置 schema、协议消息与能力枚举只写在
+    `packages/webgal-ink-sdk/src/lsp.ts`；Ink 与预置插件都从 SDK 导入, 不复制字段。协议含义变化时递增
+    `INK_PLUGIN_PROTOCOL_VERSION`, 同时更新清单的 `protocolVersion`。
+13. **预置插件清单只写 JSON**：`packages/webgal-language-tools-plugin/webgal-ink-plugin.json` 是唯一来源,
+    Ink 直接导入并用 SDK 校验, 不在 TS 里另写一份。插件身份与作者使用 `作者名/名称` 与作者列表, 原作者在前、
+    改编或维护者随后。
+14. **设置里的布尔选项用开关, 多选列表用勾选框**：设置类开关用 `ui/SwitchRow.svelte`（标签在左、开关在右）；
+    `ui/Checkbox.svelte` 只留给列表内的多选 (诊断错误码、配音缓存等)。
 
 编辑器内部的约定（单路由、`ssr = false`、全局样式只在布局里 import、`$state` 深层代理、`$effect`
 的依赖追踪、磁盘同步的唯一入口、Monaco URI 序列化、预览协议）都写在对应文件的头注释里，改动前先读。
