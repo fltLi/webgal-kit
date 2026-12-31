@@ -28,7 +28,7 @@
   import { createInlineDiffZoneController } from '../editor/inline-diff-zone';
   import { shouldRetriggerSuggest, isDeletionOnly, isSuggestableAfterDelete } from '../editor/suggest-retrigger';
   import { fs } from '../lib/fs';
-  import { lspClient } from '../lsp/client';
+  import { lspManager } from '../lsp/manager';
   import {
     applyDiagnostics,
     bindModel,
@@ -595,7 +595,7 @@
         const position = instance.getPosition();
         if (!position) return false;
         try {
-          const items = await lspClient.completion(path, {
+          const items = await lspManager.completion(path, {
             line: position.lineNumber - 1,
             character: position.column - 1,
           });
@@ -823,7 +823,7 @@
      * model 内容监听, 按原有路径补一次 `changeDocument`; 已绑定文档会由监听器同步, 不重复发送。
      * **预览**需要跟着跳一次 (回灌通常是"配音应用"或"加载磁盘", 光标行往往已经变了)。
      */
-    if (!boundToLsp) lspClient.changeDocument(doc.path, content, model.getVersionId());
+    if (!boundToLsp) lspManager.changeDocument(doc.path, content, model.getVersionId());
     syncRef?.();
   });
 

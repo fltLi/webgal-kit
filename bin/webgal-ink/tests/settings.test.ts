@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { resolveProjectEngine } from '../src/lib/engine';
-import { defaultSettings, normalizeSettings } from '../src/lib/settings';
+import { defaultSettings, isBuiltinServiceActive, normalizeSettings } from '../src/lib/settings';
 
 describe('normalizeSettings', () => {
   it('空数据回落到默认值', () => {
@@ -68,11 +68,9 @@ describe('normalizeSettings', () => {
     expect(settings.templates.map((template) => template.id)).toEqual(['tpl-1']);
   });
 
-  it('诊断列表形式只认两个合法值', () => {
-    expect(normalizeSettings({ diagnosticsView: 'modal' }).diagnosticsView).toBe('modal');
-    expect(normalizeSettings({}).diagnosticsView).toBe('dock');
-    // 老数据里没有这个字段时, 展开任意字符串不该被当成合法形式
-    expect(normalizeSettings({ diagnosticsView: 'drawer' as never }).diagnosticsView).toBe('dock');
+  it('读取旧设置时移除诊断列表形式', () => {
+    const settings = normalizeSettings({ diagnosticsView: 'modal' });
+    expect(settings).not.toHaveProperty('diagnosticsView');
   });
 
   it('差异比较布局只认内联和并排两种形式', () => {
@@ -189,5 +187,62 @@ describe('normalizeSettings', () => {
     expect(settings.screenshotLocation).toEqual({ mode: 'custom', directory: 'D:/shots' });
     const fallback = normalizeSettings({ screenshotLocation: { mode: 'custom', directory: '' } });
     expect(fallback.screenshotLocation).toEqual({ mode: 'project', directory: '' });
+  });
+
+  it('第三方语言服务默认使用内置服务, 补充开关关闭, 预置插件启用', () => {
+    expect(normalizeSettings({}).thirdPartyLsp).toEqual({
+      builtinEnabled: false,
+      externalServiceId: null,
+      configs: {},
+      localPlugins: [],
+      builtinPluginEnabled: true,
+    });
+  });
+
+  it('未选择第三方服务时内置服务总是运行', () => {
+    const base = normalizeSettings({}).thirdPartyLsp;
+    expect(isBuiltinServiceActive({ ...base, builtinEnabled: false })).toBe(true);
+    expect(isBuiltinServiceActive({ ...base, externalServiceId: 'a/b', builtinEnabled: false })).toBe(false);
+    expect(isBuiltinServiceActive({ ...base, externalServiceId: 'a/b', builtinEnabled: true })).toBe(true);
+  });
+
+  it('第三方语言服务设置丢弃非法 ID、损坏条目与旧 stdio 定义', () => {
+    const settings = normalizeSettings({
+      thirdPartyLsp: {
+        builtinEnabled: false,
+        externalServiceId: 'not-namespaced',
+        configs: {
+          'a/b': '{"maxNumberOfProblems":100}',
+          'c/d': 'not json',
+          'e/f': '[]',
+          'g/h': { text: 'x', count: 2, enabled: true, ignored: null },
+          bad: 1,
+        },
+        stdioServices: [{ id: 'local/my-lsp', name: 'My LSP', command: 'node', args: [], env: {} }],
+        localPlugins: [
+          { path: 'C:\\plugins\\a', enabled: false },
+          { path: 'C:\\plugins\\a', enabled: true },
+          { path: '  ', enabled: true },
+        ],
+      } as never,
+    });
+    expect(settings.thirdPartyLsp.builtinEnabled).toBe(false);
+    expect(settings.thirdPartyLsp.externalServiceId).toBeNull();
+    expect(settings.thirdPartyLsp.configs).toEqual({
+      'a/b': { maxNumberOfProblems: 100 },
+      'g/h': { text: 'x', count: 2, enabled: true },
+    });
+    expect(settings.thirdPartyLsp).not.toHaveProperty('stdioServices');
+    expect(settings.thirdPartyLsp.localPlugins).toEqual([{ path: 'C:\\plugins\\a', enabled: false }]);
+  });
+
+  it('第三方语言服务保留合法的命名空间服务 ID', () => {
+    const settings = normalizeSettings({
+      thirdPartyLsp: {
+        externalServiceId: 'xiaoxustudio/webgal-language-tools',
+      } as never,
+    });
+    expect(settings.thirdPartyLsp.externalServiceId).toBe('xiaoxustudio/webgal-language-tools');
+    expect(settings.thirdPartyLsp.builtinEnabled).toBe(false);
   });
 });

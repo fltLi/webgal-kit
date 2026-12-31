@@ -21,6 +21,8 @@ webgal-language-service.workspace = true
 webgal-snapshot.workspace = true
 webgal-video-export.workspace = true
 
+tracing.workspace = true
+tracing-subscriber = "0.3"
 thiserror.workspace = true
 
 serde.workspace = true

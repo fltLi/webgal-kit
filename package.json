@@ -3,27 +3,27 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "install:all": "cd bin/webgal-ink && bun install && cd ../../packages/webgal-novel-preprocess && bun install && cd ../../website && bun install",
+    "install:all": "cd bin/webgal-ink && bun install && cd ../../packages/webgal-novel-preprocess && bun install && cd ../webgal-ink-sdk && bun install && cd ../webgal-language-tools-plugin && bun install && cd ../../website && bun install",
 
     "format": "bun run format:ts && bun run format:web",
-    "format:ts": "bun run --cwd bin/webgal-ink format && bun run --cwd packages/webgal-novel-preprocess format",
+    "format:ts": "bun run --cwd bin/webgal-ink format && bun run --cwd packages/webgal-novel-preprocess format && bun run --cwd packages/webgal-ink-sdk format && bun run --cwd packages/webgal-language-tools-plugin format",
     "format:web": "bun run --cwd website format",
     "format-check": "bun run format-check:ts && bun run format-check:web",
-    "format-check:ts": "bun run --cwd bin/webgal-ink format-check && bun run --cwd packages/webgal-novel-preprocess format-check",
+    "format-check:ts": "bun run --cwd bin/webgal-ink format-check && bun run --cwd packages/webgal-novel-preprocess format-check && bun run --cwd packages/webgal-ink-sdk format-check && bun run --cwd packages/webgal-language-tools-plugin format-check",
     "format-check:web": "bun run --cwd website format-check",
 
     "lint": "bun run lint:ts && bun run lint:web",
-    "lint:ts": "bun run --cwd bin/webgal-ink lint && bun run --cwd packages/webgal-novel-preprocess lint",
+    "lint:ts": "bun run --cwd bin/webgal-ink lint && bun run --cwd packages/webgal-novel-preprocess lint && bun run --cwd packages/webgal-ink-sdk lint && bun run --cwd packages/webgal-language-tools-plugin lint",
     "lint:web": "bun run --cwd website lint",
     "type-check": "bun run type-check:ts && bun run type-check:web",
-    "type-check:ts": "bun run --cwd bin/webgal-ink type-check && bun run --cwd packages/webgal-novel-preprocess type-check",
+    "type-check:ts": "bun run --cwd bin/webgal-ink type-check && bun run --cwd packages/webgal-novel-preprocess type-check && bun run --cwd packages/webgal-ink-sdk type-check && bun run --cwd packages/webgal-language-tools-plugin type-check",
     "type-check:web": "bun run --cwd website type-check",
     "test": "bun run --cwd bin/webgal-ink test && bun run --cwd packages/webgal-novel-preprocess test && bun run --cwd website test",
 
     "check": "bun run format-check && bun run lint && bun run type-check && bun run test",
     "check:full": "bun run check && bun run build:web && bun run rust:fmt:check && bun run rust:clippy && bun run rust:test",
 
-    "build:web": "bun run --cwd bin/webgal-ink build && bun run --cwd packages/webgal-novel-preprocess build && bun run --cwd website build",
+    "build:web": "bun run --cwd packages/webgal-ink-sdk build && bun run --cwd packages/webgal-language-tools-plugin build && bun run --cwd bin/webgal-ink build && bun run --cwd packages/webgal-novel-preprocess build && bun run --cwd website build",
 
     "rust:fmt": "cargo fmt --all",
     "rust:fmt:check": "cargo fmt --all -- --check",

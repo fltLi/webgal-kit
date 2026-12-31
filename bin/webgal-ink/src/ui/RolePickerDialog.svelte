@@ -21,7 +21,7 @@
   import AppDialog from './AppDialog.svelte';
   import Button from './Button.svelte';
   import CharacterEditDialog from './CharacterEditDialog.svelte';
-  import Checkbox from './Checkbox.svelte';
+  import Switch from './Switch.svelte';
   import ListImportDialog from './ListImportDialog.svelte';
 
   let {
@@ -158,10 +158,10 @@
       {/if}
       {#each visible as character (character.id)}
         <div class="character-block" class:disabled={!character.enabled}>
-          <Checkbox
+          <Switch
             checked={character.enabled}
+            label="参与配音"
             onchange={(next) => void toggleEnabled(character, next)}
-            title="是否参与配音"
           />
           <button
             type="button"

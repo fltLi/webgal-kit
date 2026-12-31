@@ -24,18 +24,12 @@ import { toUri } from '../lib/uri';
 import { registerNovelLanguage } from '../novel/monaco';
 import { useAppStore } from '../state/store.svelte';
 import { createCodeBlockHighlight } from './code-block-highlight';
-import {
-  lspClient,
-  type LspDiagnostic,
-  type LspHover,
-  type LspInlayHint,
-  type LspLocation,
-  type LspRange,
-  type LspTextEdit,
-} from './client';
+import type { LspDiagnostic, LspHover, LspInlayHint, LspLocation, LspRange, LspTextEdit } from './client';
 import { toCompletionItem, type CompletionConversionDeps } from './completion';
 import { installDocAlerts } from './doc-alert';
 import { resolveSemanticTokens } from './highlight-fallback';
+import { BUILTIN_SEMANTIC_TOKEN_TYPES, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES } from './legend';
+import { lspManager } from './manager';
 // 语言判据放在纯模块里 (可单测, 见 `lsp/language.ts`); 这里连同 `LANGUAGE_ID` 一起转出去,
 // 让既有 import 点 (`ui/CodeEditor.svelte` 等) 不必改。
 import { CONFIG_LANGUAGE_ID, LANGUAGE_ID, languageForPath, lspLanguageIdForPath } from './language';
@@ -83,38 +77,12 @@ function pathOfModel(model: monaco.editor.ITextModel): string | null {
   return modelPathMap.get(model) ?? null;
 }
 
-// 语义 token 类型图例: 以服务端 (webgal-language-service) 为准, 启动时拉取,
-// 拉取失败/未就绪时回退到该静态列表 (与后端 `token_types()` 保持一致)。
-const FALLBACK_SEMANTIC_TOKEN_TYPES = [
-  'type',
-  'variable',
-  'parameter',
-  'property',
-  'enumMember',
-  'function',
-  'keyword',
-  'comment',
-  'string',
-  'number',
-  'regexp',
-  'operator',
-];
-
-let semanticTokenTypes: string[] = FALLBACK_SEMANTIC_TOKEN_TYPES;
-
-async function loadSemanticTokenTypes(): Promise<string[]> {
-  try {
-    const types = await invoke<string[]>('semantic_token_types');
-    if (Array.isArray(types) && types.length > 0) semanticTokenTypes = types;
-  } catch {
-    // 后端未就绪时保留回退列表
-  }
-  return semanticTokenTypes;
-}
-
-// 语义 token 图例 (全文与区间 provider 共用)
+// 语义 token 图例: 固定一份超集, 各服务返回的 token 下标在会话层重映射到它。
 function semanticTokenLegend(): { tokenTypes: string[]; tokenModifiers: string[] } {
-  return { tokenTypes: semanticTokenTypes, tokenModifiers: [] };
+  return {
+    tokenTypes: [...SEMANTIC_TOKEN_TYPES],
+    tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
+  };
 }
 
 // 文档代码块高亮 (后端高亮 -> Monaco tokenizer); 见 code-block-highlight.ts
@@ -127,7 +95,7 @@ const codeBlockHighlight = createCodeBlockHighlight();
  * `highlight_scene_all` 直接高亮整篇文本, 调用方无需自己算末行末列。
  */
 async function primeDocCodeBlocks(markdown: string): Promise<void> {
-  await codeBlockHighlight.prime(markdown, semanticTokenTypes, (text) =>
+  await codeBlockHighlight.prime(markdown, BUILTIN_SEMANTIC_TOKEN_TYPES, (text) =>
     invoke<number[]>('highlight_scene_all', { text })
   );
 }
@@ -369,8 +337,22 @@ function registerSemanticTokensProviders(
     endCharacter: number
   ) => Promise<number[]>
 ): void {
+  const readyListeners = new Set<() => void>();
+  lspManager.onServiceReady(() => {
+    for (const listener of readyListeners) listener();
+  });
+  const onDidChange: monaco.IEvent<void> = (listener) => {
+    readyListeners.add(listener);
+    return {
+      dispose: () => {
+        readyListeners.delete(listener);
+      },
+    };
+  };
+
   monaco.languages.registerDocumentSemanticTokensProvider(languageId, {
     getLegend: semanticTokenLegend,
+    onDidChange,
     provideDocumentSemanticTokens: async (model, _lastResultId, token) => {
       const path = pathOfModel(model);
       const text = model.getValue();
@@ -382,7 +364,7 @@ function registerSemanticTokensProviders(
         }
       }
       const data = await resolveSemanticTokens({
-        lsp: () => lspClient.semanticTokens(path),
+        lsp: () => lspManager.semanticTokens(path),
         local: () => highlightAll(text),
         budgetMs: HIGHLIGHT_LSP_BUDGET_MS,
         retryMs: HIGHLIGHT_RETRY_MS,
@@ -403,13 +385,18 @@ function registerSemanticTokensProviders(
       const path = pathOfModel(model);
       try {
         const data = path
-          ? await lspClient.semanticTokensRange(path, {
+          ? await lspManager.semanticTokensRange(path, {
               start: { line: startLine, character: startCharacter },
               end: { line: endLine, character: endCharacter },
             })
-          : await highlightRange(model.getValue(), startLine, startCharacter, endLine, endCharacter);
+          : null;
+        // 语义高亮只认一个来源: 该来源无结果时退回本地高亮, 不再问第二个 LSP。
+        const tokens =
+          data && data.length > 0
+            ? data
+            : await highlightRange(model.getValue(), startLine, startCharacter, endLine, endCharacter);
         // 空结果也要提交: Monaco 会据此清掉该区间上一次的高亮
-        return { data: new Uint32Array(data ?? []) };
+        return { data: new Uint32Array(tokens ?? []) };
       } catch {
         return null;
       }
@@ -431,7 +418,7 @@ function registerCompletionProvider(languageId: string, triggerCharacters: strin
         word.endColumn
       );
       try {
-        const items = await lspClient.completion(path, {
+        const items = await lspManager.completion(path, {
           line: position.lineNumber - 1,
           character: position.column - 1,
         });
@@ -458,7 +445,7 @@ function registerHoverProvider(languageId: string): void {
       const path = pathOfModel(model);
       if (!path) return null;
       try {
-        const hover = await lspClient.hover(path, {
+        const hover = await lspManager.hover(path, {
           line: position.lineNumber - 1,
           character: position.column - 1,
         });
@@ -485,7 +472,7 @@ function registerFormattingProvider(languageId: string): void {
       const path = pathOfModel(model);
       if (!path) return null;
       try {
-        const edits = await lspClient.formatting(path);
+        const edits = await lspManager.formatting(path);
         if (!edits || edits.length === 0) return null;
         return edits.map(toMonacoTextEdit);
       } catch {
@@ -501,7 +488,7 @@ function registerLinkProvider(languageId: string): void {
       const path = pathOfModel(model);
       if (!path) return { links: [] };
       try {
-        const links = await lspClient.documentLinks(path);
+        const links = await lspManager.documentLinks(path);
         return {
           links: (links ?? []).map((link) => ({
             range: toMonacoRange(link.range),
@@ -519,9 +506,6 @@ function registerLinkProvider(languageId: string): void {
 export function setupMonaco(): void {
   if (setupDone) return;
   setupDone = true;
-
-  // 服务端语义 token 类型图例 (唯一来源): 语义高亮图例与文档代码块高亮的 token 名都取自它。
-  void loadSemanticTokenTypes();
 
   // 补全详情面板默认展开: Monaco 的 `expandSuggestionDocs` 存储标志默认 false,
   // 导致补全项的 documentation 面板收起。直接写入 standalone 存储服务设为 true,
@@ -603,7 +587,7 @@ export function setupMonaco(): void {
       const path = pathOfModel(model);
       if (!path) return { hints: [], dispose: () => {} };
       try {
-        const hints = await lspClient.inlayHints(path, {
+        const hints = await lspManager.inlayHints(path, {
           start: { line: range.startLineNumber - 1, character: range.startColumn - 1 },
           end: { line: range.endLineNumber - 1, character: range.endColumn - 1 },
         });
@@ -628,7 +612,7 @@ export function setupMonaco(): void {
       const path = pathOfModel(model);
       if (!path) return null;
       try {
-        const locations = await lspClient.references(path, {
+        const locations = await lspManager.references(path, {
           line: position.lineNumber - 1,
           character: position.column - 1,
         });
@@ -647,7 +631,7 @@ export function setupMonaco(): void {
       const path = pathOfModel(model);
       if (!path) return null;
       try {
-        const locations = await lspClient.definition(path, {
+        const locations = await lspManager.definition(path, {
           line: position.lineNumber - 1,
           character: position.column - 1,
         });
@@ -676,7 +660,7 @@ export function setupMonaco(): void {
       const path = pathOfModel(model);
       if (!path) return [];
       try {
-        const colors = await lspClient.documentColors(path);
+        const colors = await lspManager.documentColors(path);
         return (colors ?? []).map((item) => ({
           range: toMonacoRange(item.range),
           color: item.color,
@@ -690,7 +674,7 @@ export function setupMonaco(): void {
       if (!path) return [];
       try {
         const range = colorInfo.range;
-        const presentations = await lspClient.colorPresentations(path, colorInfo.color, {
+        const presentations = await lspManager.colorPresentations(path, colorInfo.color, {
           start: { line: range.startLineNumber - 1, character: range.startColumn - 1 },
           end: { line: range.endLineNumber - 1, character: range.endColumn - 1 },
         });
@@ -710,7 +694,7 @@ export function setupMonaco(): void {
       const path = pathOfModel(model);
       if (!path) return rejectRenameLocation(model, position, '该文档不属于 WebGAL 项目');
       try {
-        const location = await lspClient.prepareRename(path, {
+        const location = await lspManager.prepareRename(path, {
           line: position.lineNumber - 1,
           character: position.column - 1,
         });
@@ -724,7 +708,7 @@ export function setupMonaco(): void {
       const path = pathOfModel(model);
       if (!path) return rejectRename('该文档不属于 WebGAL 项目');
       try {
-        const edit = await lspClient.rename(
+        const edit = await lspManager.rename(
           path,
           { line: position.lineNumber - 1, character: position.column - 1 },
           newName
@@ -772,19 +756,19 @@ export function bindModel(
   path: string,
   onContentChange: (text: string) => void
 ): () => void {
-  lspClient.openDocument(path, model.getValue());
+  lspManager.openDocument(path, model.getValue());
   const changeSub = model.onDidChangeContent(() => {
     const text = model.getValue();
-    lspClient.changeDocument(path, text, model.getVersionId());
+    lspManager.changeDocument(path, text, model.getVersionId());
     onContentChange(text);
   });
   const disposeSub = model.onWillDispose(() => {
-    lspClient.closeDocument(path);
+    lspManager.closeDocument(path);
   });
   return () => {
     changeSub.dispose();
     disposeSub.dispose();
-    lspClient.closeDocument(path);
+    lspManager.closeDocument(path);
   };
 }
 

@@ -14,9 +14,10 @@
     "check": "bun run format-check && bun run lint && bun run type-check && bun run test",
     "format": "prettier --plugin=prettier-plugin-svelte --write \"src/**/*.{ts,svelte,css}\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \"*.{json,js,cjs,mjs,ts}\"",
     "format-check": "prettier --plugin=prettier-plugin-svelte --check \"src/**/*.{ts,svelte,css}\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \"*.{json,js,cjs,mjs,ts}\"",
-    "dev": "vite dev",
+    "dev": "bun run build:plugin-worker && vite dev",
+    "build:plugin-worker": "bun run --cwd ../../packages/webgal-language-tools-plugin build",
     "build:screenshot-bridge": "bun scripts/build-screenshot-bridge.mjs",
-    "build": "bun run build:screenshot-bridge && vite build",
+    "build": "bun run build:plugin-worker && bun run build:screenshot-bridge && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "dev:desktop": "bun install && bun run tauri dev"

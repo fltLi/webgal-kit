@@ -1,0 +1,34 @@
+{
+  "name": "webgal-language-tools-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "WebGAL Ink plugin entry for webgal-language-tools.",
+  "license": "MPL-2.0",
+  "exports": {
+    "./manifest": "./webgal-ink-plugin.json",
+    "./worker": "./dist/worker.js"
+  },
+  "scripts": {
+    "lint": "eslint src --ext .ts",
+    "type-check": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.ts\" \"*.{json,js,cjs,mjs,ts}\"",
+    "format-check": "prettier --check \"src/**/*.ts\" \"*.{json,js,cjs,mjs,ts}\"",
+    "check": "bun run format-check && bun run lint && bun run type-check",
+    "build": "bun run --cwd ../webgal-ink-sdk build && bun build src/worker.ts --outfile dist/worker.js --format esm --target browser --conditions browser"
+  },
+  "dependencies": {
+    "@webgal/language-server": "0.3.0",
+    "@webgal/protocol": "0.3.0",
+    "vscode-languageserver": "9.0.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.8.1",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.9.6",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.67.0",
+    "webgal-ink-sdk": "file:../webgal-ink-sdk"
+  }
+}
