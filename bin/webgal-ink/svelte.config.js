@@ -23,6 +23,7 @@ const config = {
      */
     alias: {
       'webgal-novel-preprocess': '../../packages/webgal-novel-preprocess/src/index.ts',
+      'webgal-ink-sdk': '../../packages/webgal-ink-sdk/src/index.ts',
     },
   },
 };

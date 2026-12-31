@@ -2,18 +2,12 @@
 
 // 用户设置持久化 (localStorage)。
 
+import type { InkLspConfig } from 'webgal-ink-sdk';
+
 import { baseName } from './paths';
 import { normalizeRecentProjects, type RecentProject } from './recentProjects';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
-
-/**
- * 诊断列表的打开形式。
- *
- * `modal` 是弹窗 (盖住编辑区, 与其它对话框一致), `dock` 是从编辑区底部升起的托盘
- * (不遮挡代码, 适合"点一条改一条"的连续修复)。两种形式共用同一份列表与筛选。
- */
-export type DiagnosticsView = 'modal' | 'dock';
 
 /** Git 差异选项卡的呈现方式。 */
 export type GitDiffView = 'inline' | 'sideBySide';
@@ -81,6 +75,37 @@ export interface VideoExportLocationPreferences {
   directory: string;
 }
 
+/** 用户从本地目录添加的插件; 启用状态决定是否向语言服务列表暴露。 */
+export interface LocalPluginEntry {
+  /** 插件目录的绝对路径。 */
+  path: string;
+  enabled: boolean;
+}
+
+/** 第三方语言服务设置; 服务配置是按服务 id 保存的结构化键值对象。 */
+export interface ThirdPartyLspPreferences {
+  /**
+   * 选择了第三方服务时, 是否保留内置服务作为补充; 默认关闭。
+   * 未选择第三方服务时内置服务总是运行, 此字段不起作用 (见 `isBuiltinServiceActive`)。
+   */
+  builtinEnabled: boolean;
+  /** 当前选中的外部服务 id; null 表示使用内置语言服务。 */
+  externalServiceId: string | null;
+  /** 按服务 id 保存的结构化配置; 读取时按插件 schema 规范化。 */
+  configs: Record<string, InkLspConfig>;
+  /** 本地插件目录。 */
+  localPlugins: LocalPluginEntry[];
+  /** 预置插件是否启用; 预置插件随 Ink 打包, 只能停用不能移除。 */
+  builtinPluginEnabled: boolean;
+}
+
+export const NAMESPACED_SERVICE_ID = /^[^\s/]+\/[^\s/]+$/;
+
+/** 内置语言服务是否运行: 未选第三方服务时始终运行, 选了第三方后由"保留内置作为补充"决定。 */
+export function isBuiltinServiceActive(preferences: ThirdPartyLspPreferences): boolean {
+  return preferences.externalServiceId === null || preferences.builtinEnabled;
+}
+
 export interface Settings {
   theme: ThemePreference;
   autoSave: boolean;
@@ -103,8 +128,6 @@ export interface Settings {
   editorFontSize: number;
   editorWordWrap: boolean;
   editorMinimap: boolean;
-  /** 诊断列表以弹窗还是底部托盘打开 */
-  diagnosticsView: DiagnosticsView;
   /** Git 差异选项卡内联或并排显示 */
   gitDiffView: GitDiffView;
   /** 视频导出的上次参数。 */
@@ -113,6 +136,8 @@ export interface Settings {
   videoExportLocation: VideoExportLocationPreferences;
   /** 预览截图的默认保存目录策略; 口径与 `videoExportLocation` 一致。 */
   screenshotLocation: VideoExportLocationPreferences;
+  /** 内置与第三方语言服务设置。 */
+  thirdPartyLsp: ThirdPartyLspPreferences;
 }
 
 /** v0.5.1 及以前的设置形状, 只用于读取老数据。 */
@@ -123,6 +148,8 @@ interface LegacySettings {
   lspFileSystem?: unknown;
   /** 旧的最近项目: 只有路径的字符串数组 */
   recentProjects?: unknown;
+  /** 旧版诊断列表的打开形式; 现在固定为底部托盘 */
+  diagnosticsView?: unknown;
 }
 
 const STORAGE_KEY = 'webgal-ink.settings';
@@ -139,7 +166,6 @@ export const defaultSettings: Settings = {
   editorFontSize: 14,
   editorWordWrap: true,
   editorMinimap: false,
-  diagnosticsView: 'dock',
   gitDiffView: 'sideBySide',
   videoExport: {
     resolution: '1080',
@@ -171,15 +197,22 @@ export const defaultSettings: Settings = {
     mode: 'project',
     directory: '',
   },
+  thirdPartyLsp: {
+    builtinEnabled: false,
+    externalServiceId: null,
+    configs: {},
+    localPlugins: [],
+    builtinPluginEnabled: true,
+  },
 };
 
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...defaultSettings };
+    if (!raw) return normalizeSettings({});
     return normalizeSettings(JSON.parse(raw) as Partial<Settings> & LegacySettings);
   } catch {
-    return { ...defaultSettings };
+    return normalizeSettings({});
   }
 }
 
@@ -198,6 +231,7 @@ export function saveSettings(settings: Settings): void {
  * * `enginePath` (单个全局引擎目录) -> `engines` (列表), 名字取目录名, 版本留空;
  * * `recentProjects` 由 `string[]` 升级为带元数据的对象数组 (见 `normalizeRecentProjects`);
  * * 删除旧的 `lspFileSystem` 设置; Ink 固定使用本地文件系统。
+ * * 删除旧版诊断列表形式 `diagnosticsView`; 诊断现在固定从底部托盘打开。
  * * 旧的 `videoExport.outputDirectory` 不再当作全局默认目录, 新策略默认跟随当前项目。
  */
 export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Settings {
@@ -205,11 +239,11 @@ export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Sett
   const legacyPath = typeof raw.enginePath === 'string' ? raw.enginePath.trim() : '';
   const settings = { ...raw };
   delete settings.lspFileSystem;
+  delete settings.diagnosticsView;
   return {
     ...defaultSettings,
     ...settings,
     // 枚举值要显式校验: 老数据里没有这个字段时上面的展开会原样带进来任意字符串
-    diagnosticsView: raw.diagnosticsView === 'modal' ? 'modal' : 'dock',
     gitDiffView: raw.gitDiffView === 'inline' ? 'inline' : 'sideBySide',
     engines: engines.length === 0 && legacyPath ? [legacyEngineEntry(legacyPath)] : engines,
     recentProjects: normalizeRecentProjects(raw.recentProjects),
@@ -217,7 +251,69 @@ export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Sett
     videoExport: normalizeVideoExport(raw.videoExport),
     videoExportLocation: normalizeExportLocation(raw.videoExportLocation, defaultSettings.videoExportLocation),
     screenshotLocation: normalizeExportLocation(raw.screenshotLocation, defaultSettings.screenshotLocation),
+    thirdPartyLsp: normalizeThirdPartyLsp(raw.thirdPartyLsp),
   };
+}
+
+/** 语言服务设置做最小校验: 形状不对就回默认值, 单个坏条目直接丢弃。 */
+function normalizeThirdPartyLsp(raw: unknown): ThirdPartyLspPreferences {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...defaultSettings.thirdPartyLsp, configs: {}, localPlugins: [] };
+  }
+  const value = raw as Record<string, unknown>;
+  const localPlugins: LocalPluginEntry[] = [];
+  if (Array.isArray(value.localPlugins)) {
+    const seen = new Set<string>();
+    for (const entry of value.localPlugins) {
+      if (!entry || typeof entry !== 'object') continue;
+      const path = (entry as Partial<LocalPluginEntry>).path;
+      if (typeof path !== 'string' || !path.trim() || seen.has(path)) continue;
+      seen.add(path);
+      localPlugins.push({
+        path,
+        enabled: typeof (entry as Partial<LocalPluginEntry>).enabled === 'boolean' ? entry.enabled : true,
+      });
+    }
+  }
+  const externalServiceId =
+    typeof value.externalServiceId === 'string' && NAMESPACED_SERVICE_ID.test(value.externalServiceId)
+      ? value.externalServiceId
+      : null;
+  return {
+    builtinEnabled: typeof value.builtinEnabled === 'boolean' ? value.builtinEnabled : false,
+    externalServiceId,
+    configs: normalizeLspConfigs(value.configs),
+    localPlugins,
+    builtinPluginEnabled: typeof value.builtinPluginEnabled === 'boolean' ? value.builtinPluginEnabled : true,
+  };
+}
+
+/**
+ * 读取按服务保存的配置。旧版本存的是一段 JSON 文本: 能解析成对象就迁移成结构化值并
+ * 只保留可传给插件的原始类型, 解析失败或不是对象就丢弃。
+ */
+function normalizeLspConfigs(raw: unknown): Record<string, InkLspConfig> {
+  const configs: Record<string, InkLspConfig> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return configs;
+  for (const [serviceId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!NAMESPACED_SERVICE_ID.test(serviceId)) continue;
+    let value: unknown = entry;
+    if (typeof entry === 'string') {
+      try {
+        value = JSON.parse(entry) as unknown;
+      } catch {
+        continue;
+      }
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const config: InkLspConfig = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof item === 'string' || typeof item === 'boolean') config[key] = item;
+      else if (typeof item === 'number' && Number.isFinite(item)) config[key] = item;
+    }
+    configs[serviceId] = config;
+  }
+  return configs;
 }
 
 /** 老数据或损坏数据回落到默认值; 只接受对话框真正提供的选项。 */

@@ -36,6 +36,7 @@
   import DiskConflictDialog from './DiskConflictDialog.svelte';
   import type { FileTreeViewStateCache } from './FileTree.svelte';
   import GitDiffEditor from './GitDiffEditor.svelte';
+  import LspDock from './LspDock.svelte';
   import PreprocessTab from './PreprocessTab.svelte';
   import Spinner from './Spinner.svelte';
   import VoiceWorkbench from './VoiceWorkbench.svelte';
@@ -350,11 +351,14 @@
       </div>
 
       <!--
-        诊断列表: 弹窗盖住编辑区, 托盘从底部升起 (不遮挡代码, 适合"点一条改一条")。
-        两种形式共用同一份实现, 只有外壳不同 —— 见 Diagnostics.svelte。
+        底部托盘 (诊断 / 语言服务): 编辑区的普通 flex 子项, 从底部升起且不遮挡代码,
+        同一时间只打开一个 (store 的动作保证互斥)。
       -->
-      {#if appStore.diagnosticsOpen && appStore.settings.diagnosticsView === 'dock'}
-        <Diagnostics variant="dock" onClose={() => actions.setDiagnosticsOpen(false)} />
+      {#if appStore.diagnosticsOpen}
+        <Diagnostics onClose={() => actions.setDiagnosticsOpen(false)} />
+      {/if}
+      {#if appStore.lspPanelOpen}
+        <LspDock onClose={() => actions.setLspPanelOpen(false)} />
       {/if}
 
       <StatusBar />
@@ -367,10 +371,6 @@
 
   {#if videoDialogOpen}
     <VideoExportDialog onClose={() => (videoDialogOpen = false)} />
-  {/if}
-
-  {#if appStore.diagnosticsOpen && appStore.settings.diagnosticsView === 'modal'}
-    <Diagnostics variant="modal" onClose={() => actions.setDiagnosticsOpen(false)} />
   {/if}
 
   <!--

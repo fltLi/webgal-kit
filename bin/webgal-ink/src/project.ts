@@ -23,7 +23,7 @@ import { recentMetaOf, upsertRecentProject } from './lib/recentProjects';
 import { activeRestoredTabId, collectLocalTabs, loadSession, saveSession, sessionFromTabs } from './lib/session';
 import { toUri } from './lib/uri';
 import { applyWindowMode } from './lib/window';
-import { lspClient } from './lsp/client';
+import { lspManager } from './lsp/manager';
 import { disposeModel } from './lsp/monaco';
 import { disposeAllNovelTabs } from './novel/registry';
 import { previewClient } from './preview/client';
@@ -87,7 +87,7 @@ export async function openFile(path: string): Promise<void> {
   noteDiskContent(path, content);
   // 注意: 语言服务的文档标识是**路径**, 不是 URI —— 由它自己经 `toUri` 转换。
   // 传 URI 会让服务端拿到 `file:///c%3A/...` 这种错误键。
-  if (isScene) lspClient.openDocument(path, content);
+  if (isScene) lspManager.openDocument(path, content);
 }
 
 /**
@@ -136,7 +136,7 @@ export async function openProjectConfig(projectPath: string): Promise<void> {
     isScene: false,
   });
   noteDiskContent(path, content);
-  lspClient.openDocument(path, content);
+  lspManager.openDocument(path, content);
 }
 
 /** 读 `game/config.txt` 的解析结果; 读不到时返回 null, 由界面显示空态。 */
@@ -180,8 +180,8 @@ export async function openProject(projectPath: string, name?: string | null): Pr
     ),
   });
 
-  await lspClient.start();
-  lspClient.changeWorkspaceFolders([projectPath], []);
+  await lspManager.start();
+  lspManager.changeWorkspaceFolders([projectPath], []);
 
   const enginePath = resolveProjectEnginePath(store.settings, store.projectBindings, projectPath);
   await previewClient.ensureSite(projectPath, enginePath);
@@ -232,7 +232,7 @@ export async function closeProject(): Promise<void> {
   stopDiskSync();
   voiceController.resetProject();
   await previewClient.releaseSite();
-  if (projectPath) lspClient.changeWorkspaceFolders([], [projectPath]);
+  if (projectPath) lspManager.changeWorkspaceFolders([], [projectPath]);
   useAppStore.getState().setProject(null);
 }
 

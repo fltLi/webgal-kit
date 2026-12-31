@@ -11,7 +11,7 @@ import { copyDirectory, moveToTrash } from './commands/server';
 import { fs } from './lib/fs';
 import { browserRelativePath } from './lib/paths';
 import { toUri } from './lib/uri';
-import { lspClient } from './lsp/client';
+import { lspManager } from './lsp/manager';
 import { disposeModel } from './lsp/monaco';
 import { useAppStore } from './state/store.svelte';
 import { sceneTabId } from './tabs/model';
@@ -129,7 +129,7 @@ export async function renamePath(oldPath: string, newPath: string): Promise<void
     const suffix = doc.path.replace(/\\/g, '/').slice(oldPath.replace(/\\/g, '/').length);
     const newDocPath = `${newPath.replace(/\\/g, '/')}${suffix}`.replace(/\//g, '\\');
     disposeModel(doc.path);
-    lspClient.closeDocument(doc.path);
+    lspManager.closeDocument(doc.path);
     store.updateDocument(doc.path, {
       path: newDocPath,
       name: newDocPath.split(/[\\/]/).pop() ?? newDocPath,
@@ -159,7 +159,7 @@ export async function deletePath(path: string): Promise<void> {
     const normalized = doc.path.replace(/\\/g, '/').toLowerCase();
     if (normalized !== norm && !normalized.startsWith(`${norm}/`)) continue;
     disposeModel(doc.path);
-    lspClient.closeDocument(doc.path);
+    lspManager.closeDocument(doc.path);
     store.closeDocument(doc.path);
     store.closeTab(sceneTabId(doc.path));
   }

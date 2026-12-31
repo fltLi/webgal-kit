@@ -1,7 +1,8 @@
 //! webgal-ink Tauri 后端入口。
 //!
 //! 提供四类能力:
-//! * LSP 传输: [`service::lsp::start_server`] 启动内置 WebGAL 语言服务的 WebSocket 服务。
+//! * LSP 传输: [`service::lsp::start_server`] 启动内置 WebGAL 语言服务的 WebSocket 服务,
+//!   第三方 stdio 语言服务由 [`service::lsp::start_stdio_lsp`] 管理。
 //! * 实时预览: [`service::preview`] 启动本地静态服务器 + `/api/webgalsync` 网关。
 //! * 配音工作流: [`service::voice`] 管理 GPT-SoVITS 进程、角色库与音频处理。
 //! * 窗口外壳: [`service::browser`] 关闭 WebView 自带的右键菜单与浏览器快捷键。
@@ -19,6 +20,7 @@ mod service;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    service::lsp::install_builtin_log_layer();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -63,6 +65,10 @@ pub fn run() {
             service::highlight::highlight_scene_all,
             service::highlight::highlight_scene,
             service::lsp::start_server,
+            service::lsp::start_stdio_lsp,
+            service::lsp::stop_stdio_lsp,
+            service::lsp::take_stdio_lsp_logs,
+            service::lsp::take_builtin_lsp_logs,
             service::preview::start_preview_server,
             service::preview::add_static_site,
             service::preview::remove_static_site,
@@ -128,12 +134,13 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::ExitRequested { .. } = event {
-            // 主动关闭 LSP 服务 (终止后台 accept 循环)
+            // 主动关闭 LSP 服务 (终止后台 accept 循环与第三方 stdio 进程)
             if let Some(lsp) = app_handle.try_state::<LspState>() {
                 if let Some(handle) = tauri::async_runtime::block_on(lsp.server_task.lock()).take()
                 {
                     handle.abort();
                 }
+                tauri::async_runtime::block_on(lsp.shutdown_stdio_sessions());
             }
             // 主动关闭预览服务器
             if let Some(preview) = app_handle.try_state::<Mutex<PreviewState>>() {

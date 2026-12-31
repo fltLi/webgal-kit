@@ -70,7 +70,7 @@
   import { presetWidth, resolutionOptions } from '../lib/video-preset';
   import AppDialog from './AppDialog.svelte';
   import Button from './Button.svelte';
-  import Checkbox from './Checkbox.svelte';
+  import SwitchRow from './SwitchRow.svelte';
   import Input from './Input.svelte';
   import RouteRail from './RouteRail.svelte';
   import Select from './Select.svelte';
@@ -1021,7 +1021,7 @@
               disabled={lockStartScene}
               onchange={changeStartScene}
             />
-            <Checkbox
+            <SwitchRow
               checked={lockStartScene}
               label="锁定当前场景"
               title="优先使用当前打开的场景；否则使用最近打开的场景"
@@ -1082,7 +1082,7 @@
           </div>
         </div>
         <div class="video-switches">
-          <Checkbox
+          <SwitchRow
             checked={hardwareEnabled}
             label={hardwareLabel}
             disabled={!capabilities || !hardwarePreferred}
@@ -1137,13 +1137,13 @@
         </div>
         <!-- 开关单独一行左对齐: 放进参数网格会被每格居中, 看起来像缩进 -->
         <div class="video-switches">
-          <Checkbox checked={includeUi} label="包含文本框与选项" onchange={(checked) => (includeUi = checked)} />
-          <Checkbox checked={includeStage} label="包含舞台画面" onchange={(checked) => (includeStage = checked)} />
-          <Checkbox checked={enableFilters} label="启用舞台滤镜" onchange={(checked) => (enableFilters = checked)} />
-          <Checkbox
+          <SwitchRow checked={includeUi} label="包含文本框与选项" onchange={(checked) => (includeUi = checked)} />
+          <SwitchRow checked={includeStage} label="包含舞台画面" onchange={(checked) => (includeStage = checked)} />
+          <SwitchRow checked={enableFilters} label="启用舞台滤镜" onchange={(checked) => (enableFilters = checked)} />
+          <SwitchRow
             checked={figureSideModern}
             label="依据立绘方位判定切换"
-            title="勾选 = 位置也参与立绘身份判定（省略位置等于居中）；不勾选 = 只看图片/模型变化，省略位置沿用上一次方位"
+            title="开启 = 位置也参与立绘身份判定（省略位置等于居中）；关闭 = 只看图片/模型变化，省略位置沿用上一次方位"
             onchange={(checked) => (figureSideModern = checked)}
           />
         </div>

@@ -55,7 +55,18 @@ export interface LspDiagnostic {
 
 export type LspStatus = 'disconnected' | 'connecting' | 'ready' | 'error';
 
-export type SettingsCategory = 'editor' | 'render' | 'engine' | 'template' | 'about';
+/** 单个语言服务的运行态 (内置与第三方各一条)。 */
+export interface LspServiceRuntimeState {
+  status: LspStatus;
+  error: string | null;
+  activity: string | null;
+  logs: string[];
+}
+
+export type SettingsCategory = 'editor' | 'render' | 'engine' | 'template' | 'plugins' | 'about';
+
+/** store 里兼容旧接口的诊断来源键: 旧 `setDiagnostics` 写入内置来源。 */
+export const BUILTIN_DIAGNOSTIC_SOURCE = '__builtin__';
 
 /** 一次"跳到某处"的请求 (诊断列表点击行发起)。 */
 export interface RevealRequest {
@@ -115,10 +126,17 @@ interface AppStateShape {
   lspError: string | null;
   /** 语言服务"忙"时的说明 */
   lspActivity: string | null;
+  /** 按服务 id 分组的运行态、日志与忙闲说明。 */
+  lspServiceStates: Record<string, LspServiceRuntimeState>;
+  /** 按服务 id 分组的诊断 (服务清空自己的诊断不会影响另一个服务)。 */
+  diagnosticsByService: Record<string, Record<string, LspDiagnostic[]>>;
 
+  /** 合并后的诊断视图 (界面与既有调用方读取这一份)。 */
   diagnostics: Record<string, LspDiagnostic[]>;
-  /** 诊断列表 (弹窗或底部托盘) 是否打开。 */
+  /** 底部诊断托盘是否打开。 */
   diagnosticsOpen: boolean;
+  /** 底部语言服务托盘是否打开。 */
+  lspPanelOpen: boolean;
   /** 一次"跳到某条诊断"的请求 (诊断列表点击行发起)。 */
   revealRequest: RevealRequest | null;
 
@@ -218,8 +236,10 @@ export const actions = {
     appStore.novelStats = null;
     appStore.gitStatus = null;
     appStore.diagnostics = {};
+    appStore.diagnosticsByService = {};
     // 诊断列表显示的是"当前项目的问题", 项目都关了就没有可看的东西
     appStore.diagnosticsOpen = false;
+    appStore.lspPanelOpen = false;
     appStore.revealRequest = null;
     appStore.previewSiteId = null;
     appStore.previewReady = false;
@@ -437,7 +457,69 @@ export const actions = {
   },
 
   setDiagnostics(path: string, diagnostics: LspDiagnostic[]): void {
-    appStore.diagnostics[path] = diagnostics;
+    actions.setDiagnosticsForService(BUILTIN_DIAGNOSTIC_SOURCE, path, diagnostics);
+  },
+
+  /** 按服务来源保存诊断并重算该路径的合并视图。 */
+  setDiagnosticsForService(serviceId: string, path: string, diagnostics: LspDiagnostic[]): void {
+    const byService = appStore.diagnosticsByService;
+    const serviceMap = byService[serviceId] ?? {};
+    serviceMap[path] = diagnostics;
+    byService[serviceId] = serviceMap;
+    appStore.diagnostics[path] = mergeServiceDiagnostics(appStore.diagnosticsByService, path);
+    changed();
+  },
+
+  /** 清掉某个服务名下全部诊断 (服务停止或移除时调用)。 */
+  clearServiceDiagnostics(serviceId: string): void {
+    const serviceMap = appStore.diagnosticsByService[serviceId];
+    if (!serviceMap) return;
+    const paths = Object.keys(serviceMap);
+    delete appStore.diagnosticsByService[serviceId];
+    for (const path of paths) {
+      if (hasServicePath(appStore.diagnosticsByService, path)) {
+        appStore.diagnostics[path] = mergeServiceDiagnostics(appStore.diagnosticsByService, path);
+      } else {
+        delete appStore.diagnostics[path];
+      }
+    }
+    changed();
+  },
+
+  /** 更新单个语言服务的状态; `status` 变化只改对应条目。 */
+  setLspServiceStatus(serviceId: string, status: LspStatus, error?: string): void {
+    const current = ensureServiceState(appStore, serviceId);
+    current.status = status;
+    current.error = error ?? null;
+    changed();
+  },
+
+  setLspServiceActivity(serviceId: string, activity: string | null): void {
+    const current = ensureServiceState(appStore, serviceId);
+    if (current.activity === activity) return;
+    current.activity = activity;
+    changed();
+  },
+
+  appendLspServiceLog(serviceId: string, line: string): void {
+    const current = ensureServiceState(appStore, serviceId);
+    const next = [...current.logs, line];
+    if (next.length > 300) next.splice(0, next.length - 300);
+    current.logs = next;
+    changed();
+  },
+
+  clearLspServiceLogs(serviceId: string): void {
+    const current = ensureServiceState(appStore, serviceId);
+    if (current.logs.length === 0) return;
+    current.logs = [];
+    changed();
+  },
+
+  /** 清掉某个服务的状态与诊断 (插件移除 / 服务下线时调用)。 */
+  removeLspServiceState(serviceId: string): void {
+    delete appStore.lspServiceStates[serviceId];
+    actions.clearServiceDiagnostics(serviceId);
     changed();
   },
 
@@ -445,13 +527,24 @@ export const actions = {
   clearDiagnostics(path: string): void {
     // 目录也走这里: 删掉整个场景文件夹时, 底下的文件都要一起清掉
     const prefix = `${path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()}/`;
-    const entries = Object.entries(appStore.diagnostics).filter(([key]) => {
+    const matches = (key: string): boolean => {
       const normalized = key.replace(/\\/g, '/').toLowerCase();
-      return normalized !== prefix.slice(0, -1) && !normalized.startsWith(prefix);
-    });
-    if (entries.length === Object.keys(appStore.diagnostics).length) return;
-    appStore.diagnostics = Object.fromEntries(entries);
-    changed();
+      return normalized === prefix.slice(0, -1) || normalized.startsWith(prefix);
+    };
+    let changedAny = false;
+    for (const [serviceId, serviceMap] of Object.entries(appStore.diagnosticsByService)) {
+      const entries = Object.entries(serviceMap).filter(([key]) => !matches(key));
+      if (entries.length === Object.keys(serviceMap).length) continue;
+      changedAny = true;
+      if (entries.length === 0) delete appStore.diagnosticsByService[serviceId];
+      else appStore.diagnosticsByService[serviceId] = Object.fromEntries(entries);
+    }
+    const merged = Object.entries(appStore.diagnostics).filter(([key]) => !matches(key));
+    if (merged.length !== Object.keys(appStore.diagnostics).length) {
+      appStore.diagnostics = Object.fromEntries(merged);
+      changedAny = true;
+    }
+    if (changedAny) changed();
   },
 
   /** 文件/目录被重命名后, 把诊断挪到新路径 (键是路径, 不挪就会留下指向旧路径的幽灵条目) */
@@ -460,25 +553,44 @@ export const actions = {
     const oldPosix = oldPath.replace(/\\/g, '/').replace(/\/+$/, '');
     const newPosix = newPath.replace(/\\/g, '/').replace(/\/+$/, '');
     let changedAny = false;
-    const next: Record<string, LspDiagnostic[]> = {};
-    for (const [key, value] of Object.entries(appStore.diagnostics)) {
-      const posix = key.replace(/\\/g, '/');
-      const normalized = posix.toLowerCase();
-      if (normalized !== oldNorm && !normalized.startsWith(`${oldNorm}/`)) {
-        next[key] = value;
-        continue;
+    const retargetMap = (source: Record<string, LspDiagnostic[]>): Record<string, LspDiagnostic[]> => {
+      const next: Record<string, LspDiagnostic[]> = {};
+      for (const [key, value] of Object.entries(source)) {
+        const posix = key.replace(/\\/g, '/');
+        const normalized = posix.toLowerCase();
+        if (normalized !== oldNorm && !normalized.startsWith(`${oldNorm}/`)) {
+          next[key] = value;
+          continue;
+        }
+        changedAny = true;
+        const suffix = posix.slice(oldPosix.length);
+        next[`${newPosix}${suffix}`.replace(/\//g, '\\')] = value;
       }
-      changedAny = true;
-      const suffix = posix.slice(oldPosix.length);
-      next[`${newPosix}${suffix}`.replace(/\//g, '\\')] = value;
+      return next;
+    };
+    if (Object.keys(appStore.diagnosticsByService).length > 0) {
+      const nextByService: Record<string, Record<string, LspDiagnostic[]>> = {};
+      for (const [serviceId, serviceMap] of Object.entries(appStore.diagnosticsByService)) {
+        nextByService[serviceId] = retargetMap(serviceMap);
+      }
+      appStore.diagnosticsByService = nextByService;
+      appStore.diagnostics = retargetMap(appStore.diagnostics);
+    } else if (Object.keys(appStore.diagnostics).length > 0) {
+      appStore.diagnostics = retargetMap(appStore.diagnostics);
     }
     if (!changedAny) return;
-    appStore.diagnostics = next;
     changed();
   },
 
   setDiagnosticsOpen(open: boolean): void {
     appStore.diagnosticsOpen = open;
+    if (open) appStore.lspPanelOpen = false;
+    changed();
+  },
+
+  setLspPanelOpen(open: boolean): void {
+    appStore.lspPanelOpen = open;
+    if (open) appStore.diagnosticsOpen = false;
     changed();
   },
 
@@ -707,6 +819,34 @@ export const actions = {
  * 单独抽出来是因为 `lib/bindings.ts` 的 `withBinding` 只做合并, 持久化在 `persistBindings`;
  * store 这里两者都要。
  */
+function ensureServiceState(store: AppStateShape, serviceId: string): LspServiceRuntimeState {
+  let current = store.lspServiceStates[serviceId];
+  if (!current) {
+    current = { status: 'disconnected', error: null, activity: null, logs: [] };
+    store.lspServiceStates[serviceId] = current;
+  }
+  return current;
+}
+
+function mergeServiceDiagnostics(
+  byService: Record<string, Record<string, LspDiagnostic[]>>,
+  path: string
+): LspDiagnostic[] {
+  const merged: LspDiagnostic[] = [];
+  for (const serviceMap of Object.values(byService)) {
+    const list = serviceMap[path];
+    if (list) merged.push(...list);
+  }
+  return merged;
+}
+
+function hasServicePath(byService: Record<string, Record<string, LspDiagnostic[]>>, path: string): boolean {
+  for (const serviceMap of Object.values(byService)) {
+    if (Object.prototype.hasOwnProperty.call(serviceMap, path)) return true;
+  }
+  return false;
+}
+
 function persistBindingsAndReturn(
   bindings: Record<string, ProjectBinding>,
   projectPath: string,
@@ -763,9 +903,12 @@ function createInitialState(): AppStateShape {
     lspStatus: 'disconnected',
     lspError: null,
     lspActivity: null,
+    lspServiceStates: {},
+    diagnosticsByService: {},
 
     diagnostics: {},
     diagnosticsOpen: false,
+    lspPanelOpen: false,
     revealRequest: null,
 
     previewServerUrl: null,

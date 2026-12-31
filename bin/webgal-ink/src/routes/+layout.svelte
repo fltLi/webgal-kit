@@ -25,8 +25,8 @@
   import { armWindowRevealFailsafe } from '../lib/boot';
   import { installFullscreenCorrection } from '../lib/fullscreen';
   import { applyTheme, resolveTheme } from '../lib/theme';
-  import { lspClient } from '../lsp/client';
   import { registerLinkOpener } from '../lsp/link-opener';
+  import { lspManager } from '../lsp/manager';
   import { setMonacoTheme, setupMonaco } from '../lsp/monaco';
   import { openStartupProject, startSessionTracking } from '../project';
   import { actions, appStore } from '../state/store.svelte';
@@ -102,7 +102,7 @@
     applyThemeEverywhere(resolvedTheme);
 
     // 语言服务与配音服务并行启动, 不阻塞界面。
-    void lspClient.start();
+    void lspManager.start();
     void voiceController.initialize();
     const stopSessionTracking = startSessionTracking();
 
