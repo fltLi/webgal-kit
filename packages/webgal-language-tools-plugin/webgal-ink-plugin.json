@@ -1,0 +1,61 @@
+{
+  "manifestVersion": 1,
+  "id": "xiaoxustudio/webgal-language-tools",
+  "name": "WebGAL 语言工具",
+  "version": "0.1.0",
+  "description": "WebGAL 脚本语言服务, 基于上游 webgal-language-tools 构建。",
+  "authors": ["fltLi", "xiaoxustudio"],
+  "repository": "https://github.com/fltLi/webgal-ink/tree/main/packages/webgal-language-tools-plugin",
+  "protocolVersion": 1,
+  "worker": "dist/worker.js",
+  "lsp": [
+    {
+      "id": "xiaoxustudio/webgal-language-tools",
+      "name": "WebGAL 语言工具",
+      "configuration": {
+        "fields": [
+          {
+            "key": "maxNumberOfProblems",
+            "label": "单文件诊断上限",
+            "type": "number",
+            "default": 500,
+            "min": 1,
+            "max": 10000,
+            "step": 1
+          },
+          {
+            "key": "isShowWarning",
+            "label": "显示警告",
+            "type": "boolean",
+            "default": true
+          },
+          {
+            "key": "isShowHint",
+            "label": "提示位置",
+            "type": "select",
+            "default": "变量名后",
+            "options": [
+              { "value": "关闭", "label": "关闭" },
+              { "value": "最前面", "label": "最前面" },
+              { "value": "变量名前", "label": "变量名前" },
+              { "value": "变量名后", "label": "变量名后" },
+              { "value": "最后面", "label": "最后面" }
+            ]
+          },
+          {
+            "key": "isShowImagePreview",
+            "label": "显示图片预览",
+            "type": "boolean",
+            "default": true
+          },
+          {
+            "key": "isShowSemanticHighlighting",
+            "label": "语义高亮",
+            "type": "boolean",
+            "default": false
+          }
+        ]
+      }
+    }
+  ]
+}
