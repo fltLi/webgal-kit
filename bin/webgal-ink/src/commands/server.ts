@@ -9,6 +9,32 @@ export function startLspServer(): Promise<number> {
   return invoke<number>('start_server');
 }
 
+/** 启动插件通过 SDK 管理的本地 stdio 进程, 返回本机 WebSocket 端口。 */
+export function startStdioLsp(
+  id: string,
+  program: string,
+  args: string[],
+  env: Record<string, string>,
+  cwd: string | null
+): Promise<number> {
+  return invoke<number>('start_stdio_lsp', { id, program, args, env, cwd });
+}
+
+/** 停止插件管理的本地 stdio 进程。 */
+export function stopStdioLsp(id: string): Promise<void> {
+  return invoke<void>('stop_stdio_lsp', { id });
+}
+
+/** 取走插件管理的本地 stdio 进程的 stderr 日志缓冲。 */
+export function takeStdioLspLogs(id: string): Promise<string[]> {
+  return invoke<string[]>('take_stdio_lsp_logs', { id });
+}
+
+/** 取走内置语言服务的 tracing 日志缓冲。 */
+export function takeBuiltinLspLogs(): Promise<string[]> {
+  return invoke<string[]>('take_builtin_lsp_logs');
+}
+
 /** 启动预览 HTTP+WS 服务器, 返回 base URL (如 http://127.0.0.1:8899)。 */
 export function startPreviewServer(host: string, port: number, onMessage: (message: string) => void): Promise<string> {
   const channel = new Channel<string>();

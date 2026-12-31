@@ -890,13 +890,13 @@ body.resizing {
 }
 
 /*
- * 状态栏里的「诊断」是打开项目诊断列表的入口。
+ * 状态栏里的「诊断」与「LSP」都是打开底部托盘的入口。
  *
- * 它长得仍然是一段文字 (静止时不加任何装饰), 只是多了可点性: 悬停给一层淡底,
- * 列表开着时保留底色 —— 状态栏里已经有一个 LSP 状态项了, 再加一个常亮的按钮
- * 会让这一条读起来像工具栏。
+ * 它们长得仍然是一段文字 (静止时不加任何装饰), 只是多了可点性: 悬停给一层淡底,
+ * 托盘开着时保留底色 —— 状态栏里再放一个常亮的按钮会让这一条读起来像工具栏。
  */
-.status-diag {
+.status-diag,
+.status-lsp {
   display: inline-flex;
   align-items: center;
   margin: -2px -6px;
@@ -909,12 +909,14 @@ body.resizing {
   cursor: pointer;
 }
 
-.status-diag:hover {
+.status-diag:hover,
+.status-lsp:hover {
   background: var(--app-hover);
   color: var(--app-fg);
 }
 
-.status-diag.open {
+.status-diag.open,
+.status-lsp.open {
   background: var(--app-selected);
   color: var(--app-fg);
 }
@@ -1909,6 +1911,13 @@ body.resizing {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
+}
+
+.manager-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 .manager-list {
@@ -5930,6 +5939,115 @@ input[type='number'].voice-control {
   max-height: 200px;
 }
 
+/* -------- 语言服务底部托盘 -------- */
+.lsp-dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 24px;
+}
+
+.lsp-dock-services {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lsp-dock-service {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  min-width: 0;
+}
+
+.lsp-dock-service-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lsp-dock-service-name {
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lsp-dock-service-status {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.lsp-dock-service-status.lsp-ready {
+  color: #107c10;
+}
+
+.lsp-dock-service-status.lsp-error {
+  color: #d13438;
+}
+
+[data-theme='dark'] .lsp-dock-service-status.lsp-ready {
+  color: #6ccb5f;
+}
+
+[data-theme='dark'] .lsp-dock-service-status.lsp-error {
+  color: #f1707b;
+}
+
+.lsp-dock-service-error,
+.lsp-dock-service-activity {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lsp-dock-service-error {
+  color: #d13438;
+}
+
+[data-theme='dark'] .lsp-dock-service-error {
+  color: #f1707b;
+}
+
+.lsp-dock-service-activity {
+  color: #a67c00;
+}
+
+[data-theme='dark'] .lsp-dock-service-activity {
+  color: #e5c07b;
+}
+
+.lsp-dock-log {
+  margin: 0;
+  padding: 8px;
+  min-height: 80px;
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--app-hover);
+  color: var(--app-fg);
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lsp-dock-empty {
+  margin: 0;
+  font-size: 12px;
+}
+
 /* -------- 设置里的下拉 (宽度不能跟着面板走) -------- */
 .settings-select {
   flex: none;
@@ -7826,4 +7944,235 @@ button.export-footer-status:hover {
 /* 路线链: `start.txt → 1.txt`, 允许换行 */
 .video-route-chain {
   line-height: 1.5;
+}
+
+/* -------- 插件与第三方语言服务设置 -------- */
+
+.plugin-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* 开关行: 标签在左、开关在右; 在 flex 容器里按内容宽度排布 */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.switch-row.disabled {
+  opacity: 0.6;
+}
+
+.switch-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--app-fg);
+}
+
+/* 悬停说明: 图标只负责触发, 浮层在 hover/focus 时出现, 不占据版面 */
+.help-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.help-hint-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--app-muted);
+  cursor: help;
+}
+
+.help-hint-trigger:hover,
+.help-hint-trigger:focus-visible {
+  color: var(--app-fg);
+}
+
+.help-hint-popover {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  display: none;
+  width: max-content;
+  max-width: 320px;
+  /* 透明的上边距让指针从图标移入浮层时不会丢失悬停 */
+  padding-top: 6px;
+}
+
+.help-hint:hover > .help-hint-popover,
+.help-hint:focus-within > .help-hint-popover {
+  display: block;
+}
+
+.help-hint-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+  background: var(--app-panel);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--app-muted);
+}
+
+.help-hint-card p {
+  margin: 0;
+}
+
+.plugin-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--app-accent);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.plugin-item.disabled .manager-item-name {
+  color: var(--app-muted);
+}
+
+.plugin-item {
+  align-items: start;
+}
+
+.plugin-item .manager-item-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.plugin-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  color: var(--app-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.plugin-icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--app-muted);
+  cursor: pointer;
+}
+
+.plugin-icon-link:hover {
+  color: var(--app-fg);
+}
+
+.plugin-authors {
+  color: var(--app-muted);
+  font-size: 12px;
+}
+
+.plugin-description {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.plugin-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  color: var(--app-muted);
+  font-size: 11px;
+}
+
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.lsp-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.lsp-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.lsp-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lsp-config-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lsp-config-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lsp-config-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lsp-config-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--app-fg);
+}
+
+/* 控件统一靠右, 宽度固定: 与开关行的右缘对齐, 长标签不会挤压控件 */
+.lsp-config-control {
+  flex: 0 0 180px;
+  width: 180px;
+}
+
+.lsp-config-control .ui-input,
+.lsp-config-control .select {
+  box-sizing: border-box;
+  width: 100%;
 }

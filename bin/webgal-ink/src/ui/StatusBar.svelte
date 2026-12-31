@@ -95,15 +95,20 @@
     "就绪"说的是连接, 不是"答得上来": 语言服务处理大批文件变更时会长时间不答复任何请求, 这时照旧
     写"就绪"等于骗人 —— 有请求超时未答就改说"响应缓慢", 答复一到自动恢复。
   -->
-  <span
-    class="lsp-status"
+  <button
+    type="button"
+    class="lsp-status status-lsp"
+    class:open={appStore.lspPanelOpen}
     class:lsp-syncing={appStore.lspActivity}
     class:lsp-ready={appStore.lspStatus === 'ready'}
     class:lsp-error={appStore.lspStatus === 'error'}
     class:lsp-connecting={appStore.lspStatus === 'connecting'}
+    title="查看语言服务运行状态与日志"
+    aria-expanded={appStore.lspPanelOpen}
+    onclick={() => actions.setLspPanelOpen(!appStore.lspPanelOpen)}
   >
     LSP: {lspLabel}
-  </span>
+  </button>
 
   <!--
     「停止中…」要在工作台已经关掉之后继续显示一会儿: 关闭工作台会顺手停掉 GSOV, 而进程收尾需要

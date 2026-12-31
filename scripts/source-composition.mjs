@@ -77,6 +77,8 @@ const MODULE_GROUPS = [
   ['bin/webgal-ink', 'bin/webgal-ink'],
   ['bin/webgal-kit', 'bin/webgal-kit'],
   ['packages/webgal-novel-preprocess', 'packages/webgal-novel-preprocess'],
+  ['packages/webgal-ink-sdk', 'packages/webgal-ink-sdk'],
+  ['packages/webgal-language-tools-plugin', 'packages/webgal-language-tools-plugin'],
   ['website', 'website'],
 ];
 
