@@ -11,7 +11,7 @@
 
   import type { ThirdPartyLspPreferences } from '../lib/settings';
   import { lspManager } from '../lsp/manager';
-  import { collectServiceDefinitions, loadPlugins, type LspServiceDefinition } from '../lsp/plugins';
+  import { collectServiceDefinitions, loadPlugins, type LspServiceDefinition } from '../plugins/registry';
   import { actions, appStore } from '../state/store.svelte';
   import Button from './Button.svelte';
   import LspConfigFields from './LspConfigFields.svelte';
@@ -24,7 +24,7 @@
   let definitions = $state<LspServiceDefinition[]>([]);
   let refreshToken = 0;
 
-  const definitionKey = $derived(JSON.stringify(prefs.localPlugins));
+  const definitionKey = $derived(JSON.stringify(appStore.settings.plugins));
 
   $effect(() => {
     void definitionKey;

@@ -12,7 +12,7 @@
   import { requestConfirm } from '../confirm';
   import type { LocalPluginEntry } from '../lib/settings';
   import { lspManager } from '../lsp/manager';
-  import { inspectLocalPlugin, loadPlugins, type PluginRecord } from '../lsp/plugins';
+  import { inspectLocalPlugin, loadPlugins, type PluginRecord } from '../plugins/registry';
   import { actions, appStore } from '../state/store.svelte';
   import Button from './Button.svelte';
   import HelpHint from './HelpHint.svelte';
@@ -27,7 +27,7 @@
   let error = $state<string | null>(null);
   let refreshToken = 0;
 
-  const localPlugins = $derived(appStore.settings.thirdPartyLsp.localPlugins);
+  const localPlugins = $derived(appStore.settings.plugins.localPlugins);
   const pluginKey = $derived(JSON.stringify(localPlugins));
 
   $effect(() => {
@@ -67,7 +67,7 @@
 
   function updateLocalPlugins(next: LocalPluginEntry[]): void {
     actions.updateSettings({
-      thirdPartyLsp: { ...appStore.settings.thirdPartyLsp, localPlugins: next },
+      plugins: { ...appStore.settings.plugins, localPlugins: next },
     });
   }
 
@@ -82,7 +82,7 @@
     if (!target) return;
 
     await run(async () => {
-      const current = appStore.settings.thirdPartyLsp.localPlugins;
+      const current = appStore.settings.plugins.localPlugins;
       if (current.some((entry) => normalizePath(entry.path) === normalizePath(target as string))) {
         throw new Error('该插件目录已添加');
       }
@@ -96,22 +96,24 @@
         throw new Error('该插件目录已添加');
       }
       updateLocalPlugins([...current, { path: target as string, enabled: true }]);
-      await lspManager.reload();
+      if (record.services.length > 0) await lspManager.reload();
     });
   }
 
   function setPluginEnabled(plugin: PluginRecord, enabled: boolean): void {
     if (plugin.origin === 'preset') {
+      const prefs = appStore.settings.plugins;
       actions.updateSettings({
-        thirdPartyLsp: { ...appStore.settings.thirdPartyLsp, builtinPluginEnabled: enabled },
+        plugins: { ...prefs, builtinEnabled: { ...prefs.builtinEnabled, [plugin.id]: enabled } },
       });
     } else {
-      const next = appStore.settings.thirdPartyLsp.localPlugins.map((item) =>
+      const next = appStore.settings.plugins.localPlugins.map((item) =>
         item.path === plugin.path ? { ...item, enabled } : item
       );
       updateLocalPlugins(next);
     }
-    void lspManager.reload();
+    // 纯能力插件 (如 Live2D 升级器) 的启停不影响语言服务会话, 不必重载 LSP。
+    if (plugin.services.length > 0) void lspManager.reload();
   }
 
   function removePlugin(plugin: PluginRecord): void {
@@ -124,16 +126,16 @@
       confirmLabel: '移除',
       danger: true,
       action: () => {
-        const current = appStore.settings.thirdPartyLsp;
-        const localPlugins = current.localPlugins.filter((entry) => entry.path !== pluginPath);
+        const prefs = appStore.settings.plugins;
+        const lsp = appStore.settings.thirdPartyLsp;
+        const localPlugins = prefs.localPlugins.filter((entry) => entry.path !== pluginPath);
         const externalServiceId =
-          current.externalServiceId && serviceIds.includes(current.externalServiceId)
-            ? null
-            : current.externalServiceId;
+          lsp.externalServiceId && serviceIds.includes(lsp.externalServiceId) ? null : lsp.externalServiceId;
         actions.updateSettings({
-          thirdPartyLsp: { ...current, localPlugins, externalServiceId },
+          plugins: { ...prefs, localPlugins },
+          thirdPartyLsp: { ...lsp, externalServiceId },
         });
-        void lspManager.reload();
+        if (serviceIds.length > 0) void lspManager.reload();
       },
     });
   }
@@ -186,6 +188,9 @@
               {/if}
               {#if plugin.services.length > 0}
                 <span class="plugin-tag">语言服务</span>
+              {/if}
+              {#if plugin.upgrader}
+                <span class="plugin-tag">立绘升级</span>
               {/if}
             </div>
             {#if plugin.error}
