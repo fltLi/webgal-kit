@@ -4,7 +4,8 @@
 
 pub use animation::{AnimationFrame, AnimationLibrary};
 pub use decision::ChoicePolicy;
-pub use timeline::{StartOptions, compile, compile_with};
+pub use live2d::Live2dV2Asset;
+pub use timeline::{Live2dUpgradeMode, StartOptions, compile, compile_inner, compile_with};
 pub use timing::Timing;
 pub use validate::{Inspection, Issue, ProjectInfo, SceneReport, Severity, Stats, inspect};
 

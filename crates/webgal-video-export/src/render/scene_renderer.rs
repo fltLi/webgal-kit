@@ -14,6 +14,7 @@ use std::{
 
 use webgal_language_core::resource::WmdlModel;
 
+use crate::live2d_bundle::Live2dBundleSet;
 use crate::script::live2d::{parse_wmdl_model, resolve_wmdl_model, wmdl_model_entries};
 
 use super::{
@@ -24,7 +25,7 @@ use super::{
     frame::FrameTarget,
     gpu::GpuContext,
     lip_sync::{LipSyncEnvelope, build_vocal_envelope, simulated_mouth},
-    live2d::{Core, Live2dModel, PoseInput},
+    live2d::{Core, Live2dModel, PoseInput, TextureSource},
     particles::{self, DESIGN_H, DESIGN_W, ParticleTexture},
     quad::{
         DrawMode, MaskTarget, MeshRange, MeshRenderer, MeshVertex, QuadRenderer, TextureCache,
@@ -226,8 +227,11 @@ pub struct SceneRenderer {
     pending_video: Option<PendingVideo>,
     live2d_core_path: Option<PathBuf>,
     live2d_core: Option<Arc<Core>>,
+    /// 升级器产出的内存模型集合; 键为计划资源键 (V2 model.json 相对路径)。
+    live2d_bundles: Option<Arc<Live2dBundleSet>>,
     ffmpeg: Option<PathBuf>,
-    live2d_models: HashMap<PathBuf, Live2dInstance>,
+    /// Live2D 模型缓存; 键为计划资源键。
+    live2d_models: HashMap<String, Live2dInstance>,
     /// 已解析的 WMDL 配置, 键为 `.wmdl` 绝对路径。
     wmdl_configs: HashMap<PathBuf, Arc<WmdlModel>>,
     mesh_renderer: MeshRenderer,
@@ -303,6 +307,7 @@ impl SceneRenderer {
             pending_video: None,
             live2d_core_path: None,
             live2d_core: None,
+            live2d_bundles: None,
             ffmpeg: None,
             live2d_models: HashMap::new(),
             wmdl_configs: HashMap::new(),
@@ -329,6 +334,11 @@ impl SceneRenderer {
     /// 设置用户提供的 Live2D Core 路径; 用到 Live2D 时才真正加载。
     pub fn configure_live2d(&mut self, core_path: Option<PathBuf>) {
         self.live2d_core_path = core_path;
+    }
+
+    /// 设置升级器产出的内存模型集合; 命中资源键的模型从内存加载, 不落磁盘。
+    pub fn configure_live2d_bundles(&mut self, bundles: Option<Arc<Live2dBundleSet>>) {
+        self.live2d_bundles = bundles;
     }
 
     /// 设置用户提供的 ffmpeg 路径 (视频解码与探测共用); None 表示用 PATH。
@@ -680,11 +690,26 @@ impl SceneRenderer {
             .ok_or_else(|| RenderError::Asset("Live2D Core 未初始化".to_owned()))?
             .clone();
         let model_path = asset_path(scene, asset);
-        if !self.live2d_models.contains_key(&model_path) {
-            let model = Live2dModel::load_model3(core, &model_path)?;
-            let mut textures = Vec::with_capacity(model.texture_paths().len());
-            for texture_path in model.texture_paths() {
-                let image = crate::media::image::decode(texture_path)?;
+        // 直接引用的立绘与 WMDL 子模型都按 `game/` 相对键查升级产物。
+        let cache_key = bundle_asset_key(scene, &model_path);
+        let bundle = self
+            .live2d_bundles
+            .as_ref()
+            .and_then(|set| set.get(&cache_key).cloned());
+        if !self.live2d_models.contains_key(&cache_key) {
+            // 升级产物命中时从内存加载; 否则按磁盘路径读取 (Cubism2 会被 Core 校验拒绝)。
+            let model = match bundle {
+                Some(bundle) => Live2dModel::load_model3_bundle(core, bundle)?,
+                None => Live2dModel::load_model3(core, &model_path)?,
+            };
+            let mut textures = Vec::with_capacity(model.texture_sources().len());
+            for texture in model.texture_sources() {
+                let image = match texture {
+                    TextureSource::Disk(path) => crate::media::image::decode(path)?,
+                    TextureSource::Memory { bytes, .. } => {
+                        crate::media::image::decode_bytes(bytes)?
+                    }
+                };
                 textures.push(self.quads.upload_rgba(
                     &self.gpu,
                     image.width,
@@ -693,12 +718,12 @@ impl SceneRenderer {
                 )?);
             }
             self.live2d_models
-                .insert(model_path.clone(), Live2dInstance { model, textures });
+                .insert(cache_key.clone(), Live2dInstance { model, textures });
         }
         // 同一模型可能被多个立绘轨道复用, 逐个取出求值再放回, 避免与其它字段的借用冲突。
         let mut instance = self
             .live2d_models
-            .remove(&model_path)
+            .remove(&cache_key)
             .ok_or_else(|| RenderError::Asset("Live2D 模型加载失败".to_owned()))?;
         // 与旧实现 apply_pose_blend 的参数一一对应: motion/表情过渡/眨眼/注视/呼吸/物理/口型
         // 都在模型内部按同一顺序求值, 这里只准备输入。
@@ -754,7 +779,7 @@ impl SceneRenderer {
             frame,
             &mut instance,
         );
-        self.live2d_models.insert(model_path, instance);
+        self.live2d_models.insert(cache_key, instance);
         result
     }
 
@@ -1929,6 +1954,15 @@ pub fn asset_path(scene: &Scene, asset_id: &str) -> PathBuf {
         .map(String::as_str)
         .unwrap_or(asset_id);
     resolve_asset_path(&scene.meta.project_root, relative)
+}
+
+/// 绝对路径 -> 升级产物注册键 (`game/` 相对, `/` 分隔)。
+fn bundle_asset_key(scene: &Scene, path: &Path) -> String {
+    let game_root = resolve_asset_path(&scene.meta.project_root, "");
+    path.strip_prefix(&game_root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// 一个 Live2D 层的绘制输入 (同层的 drawable 连续)。
