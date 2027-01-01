@@ -13,9 +13,45 @@ use libloading::Library;
 use serde_json::Value;
 use webgal_language_core::resource::{Live2dModel as CoreLive2dModel, Live2dModel3};
 
+use crate::live2d_bundle::Live2dV3Bundle;
+
 use super::physics::Physics;
 use super::scene::{BlinkConfig, FocusConfig};
 use super::{RenderError, error::Result};
+
+/// 模型资源的来源: 磁盘目录 (常规导出) 或内存 bundle (升级器产物)。
+#[derive(Clone)]
+enum ModelSource {
+    Disk { base_dir: std::path::PathBuf },
+    Memory(Arc<Live2dV3Bundle>),
+}
+
+impl ModelSource {
+    fn read_bytes(&self, name: &str) -> Option<Vec<u8>> {
+        match self {
+            Self::Disk { base_dir } => std::fs::read(base_dir.join(name)).ok(),
+            Self::Memory(bundle) => bundle.file(name).map(|bytes| bytes.to_vec()),
+        }
+    }
+
+    fn read_text(&self, name: &str) -> Option<String> {
+        match self {
+            Self::Disk { base_dir } => std::fs::read_to_string(base_dir.join(name)).ok(),
+            Self::Memory(bundle) => bundle
+                .file(name)
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+        }
+    }
+}
+
+/// 一张模型纹理的来源。
+#[derive(Debug, Clone)]
+pub enum TextureSource {
+    /// 磁盘上的纹理文件。
+    Disk(std::path::PathBuf),
+    /// 内存里的纹理字节 (升级产物)。
+    Memory { name: String, bytes: Arc<[u8]> },
+}
 
 #[repr(C)]
 pub struct CsmMoc {
@@ -334,9 +370,10 @@ pub struct Live2dModel {
     parameter_maximums: Vec<f32>,
     /// motion 层参数的跨帧延续值 (C++ motion_values_)。
     motion_values: Vec<f32>,
-    texture_paths: Vec<std::path::PathBuf>,
+    /// 每张纹理的来源 (磁盘路径或内存字节), 与 model3.json 的 `Textures` 顺序一致。
+    textures: Vec<TextureSource>,
     model_config: Option<Live2dModel3>,
-    base_dir: std::path::PathBuf,
+    source: ModelSource,
     motions: std::collections::HashMap<String, MotionData>,
     expressions: std::collections::HashMap<String, ExpressionData>,
     physics: Option<Physics>,
@@ -347,11 +384,8 @@ pub struct Live2dModel {
 }
 
 impl Live2dModel {
-    /// 读取 moc3 并在对齐内存里 revive + initialize, 然后复制 drawable 网格。
-    pub fn load(core: Arc<Core>, moc_path: &Path) -> Result<Self> {
-        let bytes = std::fs::read(moc_path).map_err(|error| {
-            RenderError::Asset(format!("无法读取 moc3 {}: {error}", moc_path.display()))
-        })?;
+    /// 在对齐内存里 revive + initialize moc3 字节, 然后复制 drawable 网格。
+    fn load_moc(core: Arc<Core>, bytes: Vec<u8>, label: impl std::fmt::Display) -> Result<Self> {
         if bytes.is_empty() {
             return Err(RenderError::Asset("moc3 文件为空".to_owned()));
         }
@@ -360,10 +394,7 @@ impl Live2dModel {
         let moc_pointer = moc_memory.as_mut_ptr() as *mut std::ffi::c_void;
         let consistent = unsafe { (core.has_moc_consistency)(moc_pointer, bytes.len() as u32) };
         if consistent == 0 {
-            return Err(RenderError::Asset(format!(
-                "moc3 校验失败: {}",
-                moc_path.display()
-            )));
+            return Err(RenderError::Asset(format!("moc3 校验失败: {label}")));
         }
         let moc_version = unsafe { (core.get_moc_version)(moc_pointer, bytes.len() as u32) };
         let latest = unsafe { (core.get_latest_moc_version)() };
@@ -431,9 +462,11 @@ impl Live2dModel {
             parameter_minimums,
             parameter_maximums,
             motion_values,
-            texture_paths: Vec::new(),
+            textures: Vec::new(),
             model_config: None,
-            base_dir: std::path::PathBuf::new(),
+            source: ModelSource::Disk {
+                base_dir: std::path::PathBuf::new(),
+            },
             motions: std::collections::HashMap::new(),
             expressions: std::collections::HashMap::new(),
             physics: None,
@@ -462,20 +495,53 @@ impl Live2dModel {
             ));
         };
         let root = model3_path.parent().unwrap_or_else(|| Path::new("."));
-        let mut model = Self::load(core, &root.join(&config.assets.model))?;
-        let mut texture_paths = Vec::with_capacity(config.assets.textures.len());
+        Self::from_config(
+            core,
+            config,
+            ModelSource::Disk {
+                base_dir: root.to_path_buf(),
+            },
+        )
+    }
+
+    /// 从升级器产出的内存 bundle 加载; 文件引用按 bundle 内的相对路径解析。
+    pub fn load_model3_bundle(core: Arc<Core>, bundle: Arc<Live2dV3Bundle>) -> Result<Self> {
+        Self::from_config(core, bundle.model3.clone(), ModelSource::Memory(bundle))
+    }
+
+    /// 用已解析的 model3 配置与资源来源构建模型。
+    fn from_config(core: Arc<Core>, config: Live2dModel3, source: ModelSource) -> Result<Self> {
+        let moc_name = config.assets.model.clone();
+        let bytes = source
+            .read_bytes(&moc_name)
+            .ok_or_else(|| RenderError::Asset(format!("moc3 不可读: {moc_name}")))?;
+        let mut model = Self::load_moc(core, bytes, &moc_name)?;
+        let mut textures = Vec::with_capacity(config.assets.textures.len());
         for name in &config.assets.textures {
-            let path = root.join(name);
-            if !path.is_file() {
-                return Err(RenderError::Asset(format!(
-                    "Live2D 纹理不存在: {}",
-                    path.display()
-                )));
+            match &source {
+                ModelSource::Disk { base_dir } => {
+                    let path = base_dir.join(name);
+                    if !path.is_file() {
+                        return Err(RenderError::Asset(format!(
+                            "Live2D 纹理不存在: {}",
+                            path.display()
+                        )));
+                    }
+                    textures.push(TextureSource::Disk(path));
+                }
+                ModelSource::Memory(bundle) => {
+                    let bytes = bundle
+                        .file(name)
+                        .ok_or_else(|| RenderError::Asset(format!("升级产物缺少纹理: {name}")))?;
+                    textures.push(TextureSource::Memory {
+                        name: name.clone(),
+                        bytes: bytes.clone(),
+                    });
+                }
             }
-            texture_paths.push(path);
         }
-        model.texture_paths = texture_paths;
-        model.base_dir = root.to_path_buf();
+        model.textures = textures;
+        model.source = source;
         model.model_config = Some(config);
         model.load_expressions();
         let physics = model
@@ -484,14 +550,26 @@ impl Live2dModel {
             .and_then(|config| config.physics.as_deref())
             .map(str::to_owned);
         if let Some(physics) = physics {
-            model.physics = Physics::load(&root.join(physics), &model.parameter_index);
+            // 物理文件缺失按 C++ 语义静默跳过 (Physics::load 返回 None)。
+            model.physics = model
+                .source
+                .read_text(&physics)
+                .and_then(|text| Physics::parse(&text, &model.parameter_index));
         }
         Ok(model)
     }
 
-    /// model3.json 里的纹理绝对路径。
-    pub fn texture_paths(&self) -> &[std::path::PathBuf] {
-        &self.texture_paths
+    /// 读取 moc3 字节并在对齐内存里 revive + initialize, 然后复制 drawable 网格。
+    pub fn load(core: Arc<Core>, moc_path: &Path) -> Result<Self> {
+        let bytes = std::fs::read(moc_path).map_err(|error| {
+            RenderError::Asset(format!("无法读取 moc3 {}: {error}", moc_path.display()))
+        })?;
+        Self::load_moc(core, bytes, moc_path.display().to_string())
+    }
+
+    /// model3.json 里每张纹理的来源 (磁盘路径或内存字节)。
+    pub fn texture_sources(&self) -> &[TextureSource] {
+        &self.textures
     }
 
     /// core 解析后的 model3.json 配置。
@@ -811,8 +889,7 @@ impl Live2dModel {
         else {
             return;
         };
-        let path = self.base_dir.join(file);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = self.source.read_text(&file) else {
             return;
         };
         let Ok(json) = serde_json::from_str::<Value>(&text) else {
@@ -895,8 +972,7 @@ impl Live2dModel {
             return;
         };
         for (name, file) in &config.expressions {
-            let path = self.base_dir.join(file);
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(text) = self.source.read_text(file) else {
                 continue;
             };
             let Ok(json) = serde_json::from_str::<Value>(&text) else {
@@ -1443,8 +1519,12 @@ mod tests {
         };
         let core = Core::load(Path::new(&core_path)).expect("加载 Core");
         let model = Live2dModel::load_model3(core, Path::new(&model_path)).expect("加载 model3");
-        assert!(!model.texture_paths().is_empty());
-        assert!(model.texture_paths().iter().all(|path| path.is_file()));
+        assert!(
+            model
+                .texture_sources()
+                .iter()
+                .any(|source| matches!(source, TextureSource::Disk(path) if path.is_file()))
+        );
         assert!(!model.drawables().is_empty());
         assert!(model.model_config().is_some());
     }

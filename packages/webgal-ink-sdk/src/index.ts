@@ -4,4 +4,5 @@
 // worker-side runtime helper; future capabilities are added as separate namespaces.
 
 export * from './lsp';
+export * from './live2d';
 export * from './worker';

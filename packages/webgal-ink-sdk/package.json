@@ -15,6 +15,10 @@
       "types": "./dist/lsp.d.ts",
       "default": "./dist/lsp.js"
     },
+    "./live2d": {
+      "types": "./dist/live2d.d.ts",
+      "default": "./dist/live2d.js"
+    },
     "./worker": {
       "types": "./dist/worker.d.ts",
       "default": "./dist/worker.js"

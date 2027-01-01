@@ -10,6 +10,7 @@
 //! `video-export:encoder` 事件, 取消由 [`VideoExportState`] 里的取消开关置位。
 
 use std::{
+    collections::HashMap,
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::{
@@ -19,7 +20,12 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use webgal_video_export::api::{build_plan, route_preview, ExportOptions};
+use webgal_language_core::resource::Live2dModel3;
+use webgal_video_export::api::{
+    build_plan_with_bundles, build_preflight_plan, route_preview, scan_live2d_v2, ExportOptions,
+    Live2dV2Scan,
+};
+use webgal_video_export::live2d_bundle::{Live2dBundleSet, Live2dV3Bundle};
 use webgal_video_export::media::ffmpeg::{
     encoder_capabilities, EncoderCapabilities, VideoCodec, VideoEncoderChoice,
 };
@@ -563,6 +569,8 @@ pub struct VideoExportOptions {
     /// 抗锯齿模式: `off` / `standard` / `fast`。
     pub fxaa: Option<String>,
     pub audio_only: Option<bool>,
+    /// 是否使用已注册的升级器产物渲染 Cubism 2 立绘 (全内存, 不落磁盘)。
+    pub live2d_upgrade: Option<bool>,
 }
 
 /// 设置页展开路线时调用: 按 `selected` 的选项展开 changeScene / callScene, 不渲染。
@@ -584,6 +592,29 @@ pub async fn video_route_preview(
     .map_err(|error| format!("预览路线失败: {error}"))?
 }
 
+/// 扫描导出路线里将被引用的 Cubism 2 模型 (供升级器插件预取)。
+///
+/// 只编译计划不渲染、不写盘; 前端把返回的模型交给升级器插件, 产物经
+/// `live2d_upgrade_*` 命令注册回来。遇到与升级无关的不支持演出时返回编译错误。
+#[tauri::command]
+pub async fn video_live2d_v2_scan(
+    project_path: String,
+    start_scene: Option<String>,
+    options: Option<VideoExportOptions>,
+) -> Result<Live2dV2Scan, VideoExportError> {
+    tokio::task::spawn_blocking(move || {
+        let project = PathBuf::from(&project_path);
+        require_webgal_project(&project, &project_path)?;
+        let setup = build_export_options(&project, start_scene, options);
+        scan_live2d_v2(&setup.options)
+            .map_err(|error| VideoExportError::new("plan_failed", error.to_string()))
+    })
+    .await
+    .map_err(|error| {
+        VideoExportError::new("internal", format!("扫描 Cubism 2 模型失败: {error}"))
+    })?
+}
+
 /// 前端选项 → 导出配置。导出与预检共用同一份映射, 避免两边口径漂移。
 struct ExportSetup {
     options: ExportOptions,
@@ -592,6 +623,8 @@ struct ExportSetup {
     bitrate_kbps: u32,
     audio_only: bool,
     fxaa: FxaaMode,
+    /// 是否使用升级器产物渲染 Cubism 2 立绘。
+    live2d_upgrade: bool,
 }
 
 fn build_export_options(
@@ -606,6 +639,7 @@ fn build_export_options(
     let mut bitrate_kbps = 0;
     let mut audio_only = false;
     let mut fxaa = FxaaMode::Standard;
+    let mut live2d_upgrade = false;
 
     if let Some(config) = options {
         if let Some(height) = config.resolution {
@@ -645,6 +679,7 @@ fn build_export_options(
             export_options.config.layers.ui = false;
         }
         audio_only = config.audio_only.unwrap_or(false);
+        live2d_upgrade = config.live2d_upgrade.unwrap_or(false);
         fxaa = match config.fxaa.as_deref() {
             Some("off") => FxaaMode::Off,
             Some("fast") => FxaaMode::Fast,
@@ -686,6 +721,7 @@ fn build_export_options(
         bitrate_kbps,
         audio_only,
         fxaa,
+        live2d_upgrade,
     }
 }
 
@@ -727,9 +763,23 @@ fn require_webgal_project(project: &Path, project_path: &str) -> Result<(), Vide
     ))
 }
 
+/// 取当前导出的内存升级产物快照 (全内存 bundle, 不落磁盘)。
+///
+/// 注册表为空时仍返回空集合: 路线里没有 Cubism 2 模型时导出正常进行;
+/// 有 Cubism 2 模型却没注册产物时, 计划编译会明确报错。
+fn registered_bundles(app: &AppHandle) -> Arc<Live2dBundleSet> {
+    let state = app.state::<Arc<Live2dUpgradeState>>();
+    let guard = state
+        .bundles
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::new(guard.clone())
+}
+
 /// 预检: 只编译计划, 不渲染、不写盘; 设置页随参数改动反复调用。
 ///
 /// 前置: `project_path` 指向含 `game/` 的 WebGAL 项目。计划编译失败返回 `plan_failed`。
+/// 选择升级器时 Cubism 2 模型按「导出时升级」放行 (静默, 不产生提示)。
 #[tauri::command]
 pub async fn video_export_preflight(
     project_path: String,
@@ -740,7 +790,7 @@ pub async fn video_export_preflight(
         let project = PathBuf::from(&project_path);
         require_webgal_project(&project, &project_path)?;
         let setup = build_export_options(&project, start_scene, options);
-        let plan = build_plan(&setup.options)
+        let plan = build_preflight_plan(&setup.options, setup.live2d_upgrade)
             .map_err(|error| VideoExportError::new("plan_failed", error.to_string()))?;
         let duration_seconds = plan.meta.duration_us as f64 / 1_000_000.0;
         let estimated_bytes = estimate_bytes(
@@ -784,7 +834,9 @@ pub async fn export_video(
         bitrate_kbps,
         audio_only,
         fxaa,
+        live2d_upgrade,
     } = build_export_options(&project, start_scene, options);
+    let live2d_bundles = live2d_upgrade.then(|| registered_bundles(&app));
 
     let log_path = log_file(&app);
     let live2d_core = live2d_core_file(&app).filter(|path| path.is_file());
@@ -806,6 +858,7 @@ pub async fn export_video(
         audio_only,
         fxaa,
         live2d_core,
+        live2d_bundles,
         log_path,
         encoder_name: Arc::new(Mutex::new(None)),
         app: Some(app),
@@ -841,6 +894,160 @@ pub fn cancel_video_export(state: State<'_, Arc<VideoExportState>>) -> bool {
     }
 }
 
+// -------- Live2D 升级器产物注册表 --------
+//
+// 前端在导出前调用升级器插件把 Cubism 2 模型转成 Cubism 3, 经这三条命令注册进后端:
+//   1. `live2d_upgrade_begin`: 登记 model3.json 解析结果 + 文本产物 + 二进制文件清单;
+//   2. `live2d_upgrade_binary`: 按 `binary_files` 声明的顺序逐个发顶层 ArrayBuffer (Raw IPC);
+//   3. `live2d_upgrade_commit`: 校验齐全后把 bundle 移入集合, 键为资源键。
+// 产物只存在于内存, 不落用户磁盘; 导出命令按 `live2dUpgrade` 开关取用整份集合。
+
+/// 升级器插件的内存产物注册表。
+#[derive(Default)]
+pub struct Live2dUpgradeState {
+    bundles: Mutex<Live2dBundleSet>,
+    pending: Mutex<Option<PendingUpgrade>>,
+}
+
+impl Live2dUpgradeState {
+    fn lock_bundles(&self) -> MutexGuard<'_, Live2dBundleSet> {
+        self.bundles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_pending(&self) -> MutexGuard<'_, Option<PendingUpgrade>> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// 一次正在注册的升级产物: 等齐声明的二进制后 commit。
+struct PendingUpgrade {
+    asset_key: String,
+    model3: Live2dModel3,
+    files: HashMap<String, Arc<[u8]>>,
+    /// 二进制文件的相对路径与接收顺序 (moc3 在前, 纹理随后)。
+    binary_names: Vec<String>,
+    received: usize,
+}
+
+/// 升级一次的登记参数。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live2dUpgradeRegistration {
+    /// 计划资源键 (V2 model.json 的项目相对路径)。
+    pub asset_key: String,
+    /// 升级产出的 model3.json 结构。
+    pub model3: serde_json::Value,
+    /// 文本产物 (motion3/exp3/physics3/cdi3 等); 键为相对路径, 值为 UTF-8 文本。
+    pub text_files: std::collections::BTreeMap<String, String>,
+    /// 二进制产物相对路径与发送顺序; 第一项必须是 model3 引用的 moc3。
+    pub binary_files: Vec<String>,
+}
+
+/// 登记 model3 与文本产物, 并声明二进制文件的接收顺序。
+///
+/// 同一时刻只允许一个未完成的登记; 没有之前必须先 clear 或 commit。
+#[tauri::command]
+pub fn live2d_upgrade_begin(
+    state: State<'_, Arc<Live2dUpgradeState>>,
+    registration: Live2dUpgradeRegistration,
+) -> Result<(), String> {
+    let model3: Live2dModel3 = serde_json::from_value(registration.model3)
+        .map_err(|error| format!("升级产出的 model3.json 解析失败: {error}"))?;
+    if registration.binary_files.is_empty() {
+        return Err("升级产物没有声明任何二进制文件 (缺 moc3?)".into());
+    }
+    if !registration
+        .binary_files
+        .iter()
+        .any(|name| name == &model3.assets.model)
+    {
+        return Err(format!(
+            "二进制清单缺少 model3 引用的 moc3: {}",
+            model3.assets.model
+        ));
+    }
+    let mut files =
+        HashMap::with_capacity(registration.text_files.len() + registration.binary_files.len());
+    for (name, text) in registration.text_files {
+        files.insert(name, Arc::from(text.into_bytes().as_slice()));
+    }
+    let mut pending = state.lock_pending();
+    if pending.is_some() {
+        return Err("上一个升级产物还没注册完 (先 commit 或 clear)".into());
+    }
+    *pending = Some(PendingUpgrade {
+        asset_key: registration.asset_key,
+        model3,
+        files,
+        binary_names: registration.binary_files,
+        received: 0,
+    });
+    Ok(())
+}
+
+/// 接收一个二进制产物; 顺序必须与 `live2d_upgrade_begin` 声明的 `binaryFiles` 一致。
+///
+/// 前端以顶层 `ArrayBuffer` 调用 (Tauri Raw IPC), 所以文件身份按序号隐式约定。
+#[tauri::command]
+pub fn live2d_upgrade_binary(
+    state: State<'_, Arc<Live2dUpgradeState>>,
+    request: tauri::ipc::Request,
+) -> Result<(), String> {
+    let bytes: Arc<[u8]> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Arc::from(bytes.as_slice()),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("升级产物二进制必须以 ArrayBuffer 顶层参数发送".into())
+        }
+    };
+    let mut pending = state.lock_pending();
+    let Some(item) = pending.as_mut() else {
+        return Err("没有进行中的升级登记 (先调用 live2d_upgrade_begin)".into());
+    };
+    let Some(name) = item.binary_names.get(item.received) else {
+        return Err(format!(
+            "升级产物 {} 的二进制数量超出声明清单",
+            item.asset_key
+        ));
+    };
+    item.files.insert(name.clone(), bytes);
+    item.received += 1;
+    Ok(())
+}
+
+/// 校验二进制收齐, 把 bundle 移入集合。
+#[tauri::command]
+pub fn live2d_upgrade_commit(state: State<'_, Arc<Live2dUpgradeState>>) -> Result<(), String> {
+    let mut pending = state.lock_pending();
+    let Some(item) = pending.take() else {
+        return Err("没有进行中的升级登记".into());
+    };
+    if item.received != item.binary_names.len() {
+        return Err(format!(
+            "升级产物 {} 只收到 {}/{} 个二进制文件",
+            item.asset_key,
+            item.received,
+            item.binary_names.len()
+        ));
+    }
+    let bundle = Arc::new(Live2dV3Bundle {
+        model3: item.model3,
+        files: item.files,
+    });
+    state.lock_bundles().insert(item.asset_key, bundle);
+    Ok(())
+}
+
+/// 清空注册表; 导出对话框关闭或更换升级器插件时调用。
+#[tauri::command]
+pub fn live2d_upgrade_clear(state: State<'_, Arc<Live2dUpgradeState>>) {
+    *state.lock_pending() = None;
+    state.lock_bundles().clear();
+}
+
 fn ensure_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -861,6 +1068,8 @@ struct RenderJob {
     audio_only: bool,
     fxaa: FxaaMode,
     live2d_core: Option<PathBuf>,
+    /// 升级器产出的内存模型集合; 渲染时命中资源键的模型从内存加载。
+    live2d_bundles: Option<Arc<Live2dBundleSet>>,
     log_path: Option<PathBuf>,
     /// 渲染器回调报告的实际编码后端。
     encoder_name: Arc<Mutex<Option<String>>>,
@@ -894,7 +1103,7 @@ impl RenderJob {
     fn run(self) -> Result<VideoExportResult, VideoExportError> {
         // 计划编译可能解析整个项目(大项目数百毫秒); 先报一个阶段, 别让界面停在 0%。
         emit_progress(self.app.as_ref(), "plan", 0, 1, 0.0);
-        let plan = build_plan(&self.options)
+        let plan = build_plan_with_bundles(&self.options, self.live2d_bundles.as_ref())
             .map_err(|error| VideoExportError::new("plan_failed", error.to_string()))?;
         emit_progress(self.app.as_ref(), "plan", 1, 1, 0.0);
         let warnings: Vec<VideoExportWarning> = plan.warnings.iter().map(Into::into).collect();
@@ -949,6 +1158,7 @@ fn export_plan(
     options.bitrate_kbps = job.bitrate_kbps;
     options.fxaa = job.fxaa;
     options.live2d_core = job.live2d_core.clone();
+    options.live2d_bundles = job.live2d_bundles.clone();
     options.log = job.log_path.clone();
 
     // 进度里的 `fps` 是近 2 秒的滑动吞吐: 前端用它显示 `帧/s`, 与配置的目标帧率区分开。

@@ -8,6 +8,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use expression::{EmptyEvaluationContext, Expression};
@@ -26,6 +27,7 @@ use webgal_language_core::{
 use crate::{
     Error, Result,
     config::{ExportConfig, FigureSideMode},
+    live2d_bundle::Live2dBundleSet,
     plan::{
         AssetInfo, AssetKind, AudioEvent, AudioKind, BackgroundKey, BlendMode, BlinkConfig,
         ChoiceOption, ChoiceSegment, FORMAT_VERSION, FigureKey, FigurePose, FigureTrack, FilmKey,
@@ -37,8 +39,9 @@ use crate::{
         animation::{AnimationFrame, AnimationLibrary},
         decision::ChoicePolicy,
         live2d::{
-            missing_expressions, missing_motions, missing_wmdl_models, parse_live2d_model,
-            parse_wmdl_model, wmdl_model_entries,
+            Live2dModelError, Live2dV2Asset, collect_v2_asset, missing_expressions,
+            missing_motions, missing_wmdl_models, parse_live2d_model, parse_wmdl_model,
+            resolve_wmdl_model, wmdl_model_entries,
         },
         timing::Timing,
     },
@@ -122,6 +125,17 @@ pub struct StartOptions {
     pub label: Option<String>,
 }
 
+/// Cubism 2 模型在本次编译中的处理口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Live2dUpgradeMode {
+    /// 导出: 每个 Cubism 2 模型都必须已有升级产物, 否则编译失败。
+    Required,
+    /// 预检: 已选择升级器, Cubism 2 模型按「导出时升级」放行, 不报错也不提示。
+    Pending,
+    /// 扫描: 收集路线里的 Cubism 2 模型描述, 供升级器插件预取。
+    Scan,
+}
+
 /// 编译一个项目为 plan。
 pub fn compile(project: &Project, config: &ExportConfig, policy: &ChoicePolicy) -> Result<Plan> {
     compile_with(project, config, policy, &StartOptions::default())
@@ -134,6 +148,28 @@ pub fn compile_with(
     policy: &ChoicePolicy,
     start: &StartOptions,
 ) -> Result<Plan> {
+    compile_inner(
+        project,
+        config,
+        policy,
+        start,
+        None,
+        Live2dUpgradeMode::Required,
+    )
+    .map(|(plan, _)| plan)
+}
+
+/// 带升级产物与 Cubism 2 处理口径编译。
+///
+/// 返回值里的 V2 资产清单只在 [`Live2dUpgradeMode::Scan`] 下填充, 常规编译为空。
+pub fn compile_inner(
+    project: &Project,
+    config: &ExportConfig,
+    policy: &ChoicePolicy,
+    start: &StartOptions,
+    bundles: Option<&Arc<Live2dBundleSet>>,
+    mode: Live2dUpgradeMode,
+) -> Result<(Plan, Vec<Live2dV2Asset>)> {
     let scene = if let Some(name) = start.scene.as_deref() {
         project
             .scene(name)
@@ -142,7 +178,8 @@ pub fn compile_with(
     } else {
         start_scene(project)?
     };
-    let mut compiler = Compiler::new(project, config, policy, scene.clone());
+    let mut compiler = Compiler::new(project, config, policy, bundles, scene.clone());
+    compiler.live2d_mode = mode;
     if let Some(label) = start.label.as_deref() {
         let entry = project
             .scene(&scene)
@@ -155,7 +192,8 @@ pub fn compile_with(
         compiler.line = line;
     }
     compiler.run()?;
-    Ok(compiler.finish())
+    let assets = std::mem::take(&mut compiler.v2_assets);
+    Ok((compiler.finish(), assets))
 }
 
 fn start_scene(project: &Project) -> Result<String> {
@@ -207,6 +245,12 @@ struct Compiler<'a> {
     config: &'a ExportConfig,
     timing: Timing,
     policy: &'a ChoicePolicy,
+    /// 升级器产出的内存模型集合; 命中资源键的 Cubism2 模型按已升级继续编译。
+    live2d_bundles: Option<&'a Arc<Live2dBundleSet>>,
+    /// Cubism 2 模型处理口径: 导出要求产物 / 预检放行 / 扫描收集。
+    live2d_mode: Live2dUpgradeMode,
+    /// 扫描模式收集到的 Cubism2 模型 (按资源键去重)。
+    v2_assets: Vec<Live2dV2Asset>,
     plan: Plan,
     background: Option<BackgroundState>,
     /// 整舞台变换 (只用 alpha); 供 `setTransform -target=stage-main` 累积。
@@ -253,6 +297,7 @@ impl<'a> Compiler<'a> {
         project: &'a Project,
         config: &'a ExportConfig,
         policy: &'a ChoicePolicy,
+        bundles: Option<&'a Arc<Live2dBundleSet>>,
         start: String,
     ) -> Self {
         let (stage_w, _) = project.stage_size();
@@ -262,6 +307,9 @@ impl<'a> Compiler<'a> {
             config,
             timing: Timing::new(&config.timing),
             policy,
+            live2d_bundles: bundles,
+            live2d_mode: Live2dUpgradeMode::Required,
+            v2_assets: Vec::new(),
             plan: Plan {
                 meta: Meta {
                     project_root: path_string(project.root()),
@@ -273,6 +321,7 @@ impl<'a> Compiler<'a> {
                     fps_den: 1,
                     font_scale: config.font_scale,
                     disable_filters: config.disable_filters,
+                    coordinate_scale,
                     ..Meta::default()
                 },
                 ..Plan::default()
@@ -845,31 +894,39 @@ impl<'a> Compiler<'a> {
                 let resolved = self
                     .resolve_asset("figure", path)
                     .ok_or_else(|| Error::Unsupported(format!("Live2D 模型不存在: {value}")))?;
-                let model = parse_live2d_model(&resolved)
-                    .map_err(|message| Error::Unsupported(format!("{message}: {value}")))?;
-                // 缺 motion / 表情文件时渲染器会跳过该素材继续导出, 但用户需要知道脚本里点到它不会生效。
-                const MOTION_WARNING: &str = "WG_LIVE2D_MOTION";
-                const EXPRESSION_WARNING: &str = "WG_LIVE2D_EXPRESSION";
                 let relative = self.asset_key(&resolved);
-                if self.live2d_checked.insert(relative.clone()) {
-                    let base = resolved.parent().unwrap_or_else(|| Path::new(""));
-                    let missing = missing_motions(&model, base);
-                    if !missing.is_empty() {
-                        let message = format!(
-                            "Live2D 模型缺少 {} 个 motion 文件, 导出时跳过这些 motion: {relative}: {}",
-                            missing.len(),
-                            describe_missing(&missing)
-                        );
-                        self.warn(MOTION_WARNING, &message, line);
+                match parse_live2d_model(&resolved) {
+                    Ok(model) => {
+                        // 缺 motion / 表情文件时渲染器会跳过该素材继续导出, 但用户需要知道脚本里点到它不会生效。
+                        const MOTION_WARNING: &str = "WG_LIVE2D_MOTION";
+                        const EXPRESSION_WARNING: &str = "WG_LIVE2D_EXPRESSION";
+                        if self.live2d_checked.insert(relative.clone()) {
+                            let base = resolved.parent().unwrap_or_else(|| Path::new(""));
+                            let missing = missing_motions(&model, base);
+                            if !missing.is_empty() {
+                                let message = format!(
+                                    "Live2D 模型缺少 {} 个 motion 文件, 导出时跳过这些 motion: {relative}: {}",
+                                    missing.len(),
+                                    describe_missing(&missing)
+                                );
+                                self.warn(MOTION_WARNING, &message, line);
+                            }
+                            let missing = missing_expressions(&model, base);
+                            if !missing.is_empty() {
+                                let message = format!(
+                                    "Live2D 模型缺少 {} 个表情文件, 导出时跳过这些表情: {relative}: {}",
+                                    missing.len(),
+                                    describe_missing(&missing)
+                                );
+                                self.warn(EXPRESSION_WARNING, &message, line);
+                            }
+                        }
                     }
-                    let missing = missing_expressions(&model, base);
-                    if !missing.is_empty() {
-                        let message = format!(
-                            "Live2D 模型缺少 {} 个表情文件, 导出时跳过这些表情: {relative}: {}",
-                            missing.len(),
-                            describe_missing(&missing)
-                        );
-                        self.warn(EXPRESSION_WARNING, &message, line);
+                    Err(Live2dModelError::Cubism2) => {
+                        self.handle_cubism2(&resolved, &relative, value)?;
+                    }
+                    Err(error) => {
+                        return Err(Error::Unsupported(format!("{error}: {value}")));
                     }
                 }
                 kind = AssetKind::Live2d;
@@ -886,8 +943,8 @@ impl<'a> Compiler<'a> {
                 }
                 const MODEL_WARNING: &str = "WG_WMDL_MODEL";
                 let relative = self.asset_key(&resolved);
+                let base = resolved.parent().unwrap_or_else(|| Path::new(""));
                 if self.wmdl_checked.insert(relative.clone()) {
-                    let base = resolved.parent().unwrap_or_else(|| Path::new(""));
                     let missing = missing_wmdl_models(&model, base);
                     if !missing.is_empty() {
                         let message = format!(
@@ -896,6 +953,20 @@ impl<'a> Compiler<'a> {
                             describe_missing(&missing)
                         );
                         self.warn(MODEL_WARNING, &message, line);
+                    }
+                }
+                // 子模型也可能是 Cubism 2 (例如 MyGO 的眼镜/配饰层): 与直接引用的
+                // Live2D 模型走同一套升级口径, 否则导出到该模型时才发现没有升级产物。
+                for (entry_path, _, _) in wmdl_model_entries(&model) {
+                    let Some(model_path) = resolve_wmdl_model(base, entry_path) else {
+                        continue;
+                    };
+                    if matches!(
+                        parse_live2d_model(&model_path),
+                        Err(Live2dModelError::Cubism2)
+                    ) {
+                        let model_key = self.asset_key(&model_path);
+                        self.handle_cubism2(&model_path, &model_key, entry_path)?;
                     }
                 }
                 kind = AssetKind::Wmdl;
@@ -2041,6 +2112,38 @@ impl<'a> Compiler<'a> {
                 duration_us: None,
             });
         Ok(relative)
+    }
+
+    /// 按当前编译口径处理一个 Cubism 2 模型 (直接立绘或 WMDL 子模型)。
+    ///
+    /// 升级成功与否对用户是透明的: 导出时只要求产物已就位, 不产生任何提示。
+    fn handle_cubism2(&mut self, resolved: &Path, relative: &str, value: &str) -> Result<()> {
+        match self.live2d_mode {
+            Live2dUpgradeMode::Pending => Ok(()),
+            Live2dUpgradeMode::Scan => {
+                if !self
+                    .v2_assets
+                    .iter()
+                    .any(|entry| entry.asset_key == relative)
+                {
+                    let asset = collect_v2_asset(relative, resolved, self.project.game_dir())
+                        .map_err(|error| Error::Unsupported(format!("{error}: {value}")))?;
+                    self.v2_assets.push(asset);
+                }
+                Ok(())
+            }
+            Live2dUpgradeMode::Required => {
+                if self
+                    .live2d_bundles
+                    .is_none_or(|set| !set.contains_key(relative))
+                {
+                    return Err(Error::Unsupported(format!(
+                        "Cubism 2 模型需要升级器插件, 但导出会话里没有它的升级产物: {value}"
+                    )));
+                }
+                Ok(())
+            }
+        }
     }
 
     fn warn(&mut self, code: &str, message: &str, line: usize) {

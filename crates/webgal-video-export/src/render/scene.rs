@@ -35,6 +35,8 @@ pub struct Meta {
     pub disable_filters: bool,
     /// 播放倍速; 时间线已按它缩放, 固定秒数的动画也按它提速。
     pub playback_speed: f32,
+    /// 脚本舞台坐标 -> 输出画面坐标的缩放比; 用于 WMDL 子模型偏移。
+    pub coordinate_scale: f32,
 }
 
 impl Default for Meta {
@@ -52,6 +54,7 @@ impl Default for Meta {
             font_scale: 1.0,
             disable_filters: false,
             playback_speed: 1.0,
+            coordinate_scale: 1.0,
         }
     }
 }

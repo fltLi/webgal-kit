@@ -64,6 +64,10 @@ pub struct Meta {
     /// 播放倍速; 渲染器据此同步缩放 intro 的固定时长动画。
     #[serde(default = "default_one_f32")]
     pub playback_speed: f32,
+    /// 脚本舞台坐标 -> 导出画面坐标的缩放比 (如 2560 舞台到 1280 输出为 0.5)。
+    /// 给未进编译期缩放的脚本像素量 (如 WMDL 子模型偏移) 在渲染期换算。
+    #[serde(default = "default_one_f32")]
+    pub coordinate_scale: f32,
 }
 
 fn default_one_f32() -> f32 {
@@ -90,6 +94,7 @@ impl Default for Meta {
             font_scale: 1.0,
             disable_filters: false,
             playback_speed: 1.0,
+            coordinate_scale: 1.0,
         }
     }
 }

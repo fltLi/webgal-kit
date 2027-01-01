@@ -30,7 +30,8 @@ import type {
   LspWorkspaceEdit,
 } from './client';
 import { lspLanguageIdForPath } from './language';
-import { collectServiceDefinitions, loadPlugins, presetPluginWorkerUrl, type LspServiceDefinition } from './plugins';
+import { collectServiceDefinitions, loadPlugins, type LspServiceDefinition } from '../plugins/registry';
+import { createPluginWorker } from '../plugins/worker';
 import { LspSession, type LspSessionHost } from './session';
 import { WebSocketTransport, WorkerTransport, type LspTransport } from './transport';
 import { registerFileWatcher } from './watch';
@@ -273,7 +274,7 @@ class LspManager {
       return new WebSocketTransport(port);
     }
     return new WorkerTransport({
-      createWorker: () => this.createPluginWorker(definition),
+      createWorker: () => createPluginWorker(definition),
       callHost: (method, params) => this.callHost(definition.id, method, params),
       log: (level, message) => actions.appendLspServiceLog(definition.id, `[${level}] ${message}`),
     });
@@ -287,17 +288,6 @@ class LspManager {
       });
     }
     return this.builtinPort;
-  }
-
-  private async createPluginWorker(definition: LspServiceDefinition): Promise<Worker> {
-    if (definition.preset || definition.origin === 'preset') {
-      return new Worker(presetPluginWorkerUrl(), { type: 'module' });
-    }
-    if (!definition.workerFile) throw new Error('插件没有声明入口脚本');
-    const bytes = await fs.readBytes(definition.workerFile);
-    const blob = new Blob([new Uint8Array(bytes)], { type: 'text/javascript' });
-    const url = URL.createObjectURL(blob);
-    return new Worker(url, { type: 'module' });
   }
 
   private async pollServiceLogs(managed: ManagedSession): Promise<void> {

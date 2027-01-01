@@ -6,10 +6,12 @@
 //! `webgal-video-export` 的 wgpu 渲染器完成, 两者之间不经过 JSON 文件。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::{
     Result,
     config::ExportConfig,
+    live2d_bundle::Live2dBundleSet,
     plan,
     project::Project,
     script::{self, ChoicePolicy, StartOptions},
@@ -48,6 +50,32 @@ pub fn analyze_project(project_root: &Path) -> Result<script::Inspection> {
 
 /// 只编译 plan, 不启动渲染器。
 pub fn build_plan(options: &ExportOptions) -> Result<plan::Plan> {
+    compile_plan(options, None, script::Live2dUpgradeMode::Required)
+}
+
+/// 只编译 plan (带升级产物); `bundles` 命中资源键的 Cubism2 模型按内存 bundle 继续。
+pub fn build_plan_with_bundles(
+    options: &ExportOptions,
+    bundles: Option<&Arc<Live2dBundleSet>>,
+) -> Result<plan::Plan> {
+    compile_plan(options, bundles, script::Live2dUpgradeMode::Required)
+}
+
+/// 预检用编译: 选择升级器时 Cubism 2 模型按「导出时升级」放行 (不报错、不提示)。
+pub fn build_preflight_plan(options: &ExportOptions, upgrade_pending: bool) -> Result<plan::Plan> {
+    let mode = if upgrade_pending {
+        script::Live2dUpgradeMode::Pending
+    } else {
+        script::Live2dUpgradeMode::Required
+    };
+    compile_plan(options, None, mode)
+}
+
+fn compile_plan(
+    options: &ExportOptions,
+    bundles: Option<&Arc<Live2dBundleSet>>,
+    mode: script::Live2dUpgradeMode,
+) -> Result<plan::Plan> {
     let project = Project::open(&options.project_root)?;
     let mut config = options.config.clone();
     if config.video.auto_width {
@@ -60,7 +88,8 @@ pub fn build_plan(options: &ExportOptions) -> Result<plan::Plan> {
         scene: options.start_scene.clone(),
         label: options.start_label.clone(),
     };
-    let mut plan = script::compile_with(&project, &config, &policy, &start)?;
+    let mut plan = script::compile_inner(&project, &config, &policy, &start, bundles, mode)
+        .map(|(plan, _)| plan)?;
     plan.meta.ui = config.layers.ui;
     plan.meta.output_w = config.video.width;
     plan.meta.output_h = config.video.height;
@@ -70,6 +99,36 @@ pub fn build_plan(options: &ExportOptions) -> Result<plan::Plan> {
         scale_time(&mut plan, speed);
     }
     Ok(plan)
+}
+
+/// Cubism 2 模型扫描结果; 前端据此调用升级器插件预取内存 bundle。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live2dV2Scan {
+    /// 导出路线里引用到的 Cubism 2 模型 (按资源键去重)。
+    pub assets: Vec<script::Live2dV2Asset>,
+}
+
+/// 扫描导出路线里将被引用的 Cubism 2 模型; 与 `build_plan` 同一套编译口径。
+///
+/// 只编译计划不渲染; 遇到与升级无关的不支持演出时返回错误 (这些项目本来也无法导出)。
+pub fn scan_live2d_v2(options: &ExportOptions) -> Result<Live2dV2Scan> {
+    let project = Project::open(&options.project_root)?;
+    let config = options.config.clone();
+    let policy = ChoicePolicy::new(&config.choices);
+    let start = StartOptions {
+        scene: options.start_scene.clone(),
+        label: options.start_label.clone(),
+    };
+    let (_, assets) = script::compile_inner(
+        &project,
+        &config,
+        &policy,
+        &start,
+        None,
+        script::Live2dUpgradeMode::Scan,
+    )?;
+    Ok(Live2dV2Scan { assets })
 }
 
 /// 按导出配置裁剪图层。

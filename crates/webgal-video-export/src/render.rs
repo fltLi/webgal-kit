@@ -9,12 +9,16 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use image::ImageEncoder;
 
 use crate::{
+    live2d_bundle::Live2dBundleSet,
     media::MediaError,
     media::ffmpeg::{VideoCodec, VideoEncoder, VideoEncoderChoice, VideoSpec},
     plan::{
@@ -137,6 +141,8 @@ pub struct RenderOptions {
     pub output: PathBuf,
     /// Live2D Core 路径; None 时按内置顺序探测。
     pub live2d_core: Option<PathBuf>,
+    /// 升级器产出的内存模型集合; None 表示全部模型走磁盘加载。
+    pub live2d_bundles: Option<Arc<Live2dBundleSet>>,
     /// 外部 ffmpeg 路径; None 时用 PATH。
     pub ffmpeg: Option<PathBuf>,
     /// 日志文件; None 时只写 stderr。
@@ -161,6 +167,7 @@ impl RenderOptions {
         Self {
             output: output.into(),
             live2d_core: None,
+            live2d_bundles: None,
             ffmpeg: None,
             log: None,
             encoder: Encoder::Auto,
@@ -314,6 +321,7 @@ pub fn render(
             .map_err(|error| Error::new(Status::RenderFailed, error));
         let mut renderer = renderer?;
         renderer.configure_live2d(live2d_core);
+        renderer.configure_live2d_bundles(options.live2d_bundles.clone());
         renderer.configure_ffmpeg(options.ffmpeg.clone());
         let audio = audio?;
         Ok::<_, Error>((renderer, audio))
@@ -552,6 +560,13 @@ fn scene_from_plan(plan: &Plan) -> Scene {
         disable_filters: plan.meta.disable_filters,
         playback_speed: if plan.meta.playback_speed.is_finite() && plan.meta.playback_speed > 0.0 {
             plan.meta.playback_speed
+        } else {
+            1.0
+        },
+        coordinate_scale: if plan.meta.coordinate_scale.is_finite()
+            && plan.meta.coordinate_scale > 0.0
+        {
+            plan.meta.coordinate_scale
         } else {
             1.0
         },

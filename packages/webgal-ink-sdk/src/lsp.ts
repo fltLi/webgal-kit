@@ -91,11 +91,92 @@ export interface InkPluginManifest {
   /** 相对插件目录的入口脚本; 缺省为 `worker.js`。 */
   worker?: string;
   lsp?: InkLspServiceManifest[];
+  /** 可选的 Live2D 升级器能力声明。 */
+  live2d?: InkLive2dServiceManifest;
 }
 
 export interface InkRpcError {
   code: number;
   message: string;
+}
+
+// -------- Live2D 升级器契约 (非 LSP 的独立消息通道) --------
+//
+// 升级器与语言服务共用同一个 Worker 入口协议哨兵, 但不经过 JSON-RPC 与 initialize 握手:
+// 宿主把已解析的**原生 JS 输入对象**直接 postMessage 给 Worker, Worker 返回**原生 JS
+// 输出对象**, 两边都不做 JSON.stringify/parse、不做自定义二进制打包。
+// 结构化克隆在线程边界必然发生 (这是浏览器语义), 但大二进制用 transfer list 零拷贝转移。
+
+/** 升级器的文件字节表: 键是相对模型根目录的 `/` 分隔路径。 */
+export interface InkLive2dFileMap {
+  [path: string]: Uint8Array;
+}
+
+/** 一次 V2 -> V3 升级调用的输入; 全内存, 无文件 IO。 */
+export interface InkLive2dUpgradeInput {
+  /** Cubism 2 `model.json` 解析后的原生对象。 */
+  modelJson: Record<string, unknown>;
+  /**
+   * model.json 所在目录 (相对于项目 `game/` 的 `/` 分隔路径; 在根目录时为空串)。
+   * model.json 里的引用可以带 `../` 越出模型目录, 插件用它把引用解析回 `files` 的键。
+   */
+  basePath?: string;
+  /**
+   * 模型引用的资源字节: `.moc`、纹理、`.mtn`、`.exp.json`、`physics.json` 等。
+   * 键是**词法规范化后的 `game/` 相对路径** (`/` 分隔), 由宿主扫描时给出。
+   */
+  files: InkLive2dFileMap;
+}
+
+/** 一次升级调用的输出; `model3` 是对象不是字符串。 */
+export interface InkLive2dUpgradeOutput {
+  /** Cubism 3 `model3.json` 的原生对象; 文件引用相对模型根目录。 */
+  model3: Record<string, unknown>;
+  /** 产物字节: `.moc3`、纹理、`motion3`、`exp3`、`physics3`、`cdi3` 等。 */
+  files: InkLive2dFileMap;
+}
+
+/** Ink -> Worker: 请求升级一个 V2 模型。 */
+export interface InkLive2dRequestMessage {
+  protocol: typeof INK_PLUGIN_PROTOCOL;
+  kind: 'live2d-request';
+  id: number;
+  input: InkLive2dUpgradeInput;
+}
+
+/** Worker -> Ink: 升级成功, `output` 直接交给调用方使用。 */
+export interface InkLive2dResultMessage {
+  protocol: typeof INK_PLUGIN_PROTOCOL;
+  kind: 'live2d-result';
+  id: number;
+  output: InkLive2dUpgradeOutput;
+}
+
+/** Worker -> Ink: 升级失败; `error` 是可直接展示的文案。 */
+export interface InkLive2dFailureMessage {
+  protocol: typeof INK_PLUGIN_PROTOCOL;
+  kind: 'live2d-error';
+  id: number;
+  error: string;
+}
+
+/** Worker -> Ink: 升级进度 (阶段描述 + 可选 0..1 比例)。 */
+export interface InkLive2dProgressMessage {
+  protocol: typeof INK_PLUGIN_PROTOCOL;
+  kind: 'live2d-progress';
+  id: number;
+  message: string;
+  ratio?: number;
+}
+
+/** Worker 可以声明的非 LSP 能力; 清单里的可选字段。 */
+export interface InkLive2dServiceManifest {
+  /** 插件内稳定标识, 使用 作者名/名称 形式。 */
+  id: string;
+  name: string;
+  description?: string;
+  /** 可选的配置表单描述; 缺省时没有配置项。 */
+  configuration?: InkLspConfigSchema;
 }
 
 export interface InkLspJsonRpcMessage {
@@ -157,6 +238,7 @@ export type InkHostMessage =
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'config'; value: InkLspConfig }
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'workspace'; roots: string[] }
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'filesChanged'; changes: InkFileChange[] }
+  | InkLive2dRequestMessage
   | {
       protocol: typeof INK_PLUGIN_PROTOCOL;
       kind: 'result';
@@ -170,6 +252,9 @@ export type InkWorkerMessage =
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'ready' }
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'lsp'; message: InkLspJsonRpcMessage }
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'call'; id: number; method: string; params: unknown }
+  | InkLive2dResultMessage
+  | InkLive2dFailureMessage
+  | InkLive2dProgressMessage
   | { protocol: typeof INK_PLUGIN_PROTOCOL; kind: 'log'; level: 'info' | 'warn' | 'error'; message: string };
 
 export function isInkHostMessage(value: unknown): value is InkHostMessage {
@@ -213,6 +298,7 @@ export function parseInkPluginManifest(value: unknown): InkPluginManifest {
   if (raw.repository !== undefined) manifest.repository = readUrl(raw.repository, '插件 repository');
   if (raw.homepage !== undefined) manifest.homepage = readUrl(raw.homepage, '插件 homepage');
   if (raw.worker !== undefined) manifest.worker = readString(raw.worker, 'worker');
+  if (raw.live2d !== undefined) manifest.live2d = parseLive2dService(raw.live2d, 'live2d');
   if (raw.lsp !== undefined) {
     if (!Array.isArray(raw.lsp)) throw new Error('插件 lsp 必须是数组');
     manifest.lsp = raw.lsp.map((entry, index) => parseLspService(entry, index));
@@ -275,6 +361,22 @@ function readUrl(value: unknown, label: string): string {
   const url = readString(value, label);
   if (!/^https?:\/\/\S+$/.test(url)) throw new Error(`${label} 必须是 http 或 https 地址`);
   return url;
+}
+
+function parseLive2dService(value: unknown, label: string): InkLive2dServiceManifest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} 必须是对象`);
+  const raw = value as Record<string, unknown>;
+  const service: InkLive2dServiceManifest = {
+    id: readId(raw.id, `${label}.id`),
+    name: readString(raw.name, `${label}.name`),
+  };
+  if (raw.description !== undefined) {
+    service.description = readString(raw.description, `${label}.description`);
+  }
+  if (raw.configuration !== undefined) {
+    service.configuration = parseConfigSchema(raw.configuration, `${label}.configuration`);
+  }
+  return service;
 }
 
 function parseLspService(value: unknown, index: number): InkLspServiceManifest {

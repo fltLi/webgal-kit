@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "WebWorker"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "paths": {
+      "webgal-ink-sdk": ["../webgal-ink-sdk/src/index.ts"]
+    },
+    "noEmit": true
+  },
+  "include": ["src", "tests", "tests-local"]
+}

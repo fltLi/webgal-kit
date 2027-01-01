@@ -11,7 +11,7 @@
   import type { LspStatus } from '../state/store.svelte';
   import { BUILTIN_SERVICE_ID, BUILTIN_SERVICE_NAME, lspManager } from '../lsp/manager';
   import { isBuiltinServiceActive } from '../lib/settings';
-  import { collectServiceDefinitions, loadPlugins } from '../lsp/plugins';
+  import { collectServiceDefinitions, loadPlugins } from '../plugins/registry';
   import { actions, appStore } from '../state/store.svelte';
   import Button from './Button.svelte';
 
@@ -29,7 +29,7 @@
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const pluginKey = $derived(JSON.stringify(appStore.settings.thirdPartyLsp.localPlugins));
+  const pluginKey = $derived(JSON.stringify(appStore.settings.plugins));
   const externalId = $derived(appStore.settings.thirdPartyLsp.externalServiceId);
   const builtinEnabled = $derived(isBuiltinServiceActive(appStore.settings.thirdPartyLsp));
 

@@ -93,10 +93,19 @@ export interface ThirdPartyLspPreferences {
   externalServiceId: string | null;
   /** 按服务 id 保存的结构化配置; 读取时按插件 schema 规范化。 */
   configs: Record<string, InkLspConfig>;
+}
+
+/** 插件偏好: 插件是安装与分发单位, 与具体消费能力 (LSP / Live2D 升级) 解耦。 */
+export interface PluginPreferences {
   /** 本地插件目录。 */
   localPlugins: LocalPluginEntry[];
-  /** 预置插件是否启用; 预置插件随 Ink 打包, 只能停用不能移除。 */
-  builtinPluginEnabled: boolean;
+  /**
+   * 预置插件启用状态, 按插件 id 独立记录 (未列出的默认启用)。
+   * `'*'` 键是批量默认值, 仅用于迁移旧版统一开关; 单独设置某插件时写入它自己的 id。
+   */
+  builtinEnabled: Record<string, boolean>;
+  /** 视频导出选用的 Live2D 升级器插件 id; null 表示不升级 V2 模型。 */
+  live2dUpgraderId: string | null;
 }
 
 export const NAMESPACED_SERVICE_ID = /^[^\s/]+\/[^\s/]+$/;
@@ -138,6 +147,8 @@ export interface Settings {
   screenshotLocation: VideoExportLocationPreferences;
   /** 内置与第三方语言服务设置。 */
   thirdPartyLsp: ThirdPartyLspPreferences;
+  /** 插件安装、启停与能力选择设置。 */
+  plugins: PluginPreferences;
 }
 
 /** v0.5.1 及以前的设置形状, 只用于读取老数据。 */
@@ -150,6 +161,8 @@ interface LegacySettings {
   recentProjects?: unknown;
   /** 旧版诊断列表的打开形式; 现在固定为底部托盘 */
   diagnosticsView?: unknown;
+  /** 插件偏好的宽松输入 (读取旧数据时做迁移)。 */
+  plugins?: unknown;
 }
 
 const STORAGE_KEY = 'webgal-ink.settings';
@@ -201,8 +214,11 @@ export const defaultSettings: Settings = {
     builtinEnabled: false,
     externalServiceId: null,
     configs: {},
+  },
+  plugins: {
     localPlugins: [],
-    builtinPluginEnabled: true,
+    builtinEnabled: {},
+    live2dUpgraderId: null,
   },
 };
 
@@ -252,40 +268,78 @@ export function normalizeSettings(raw: Partial<Settings> & LegacySettings): Sett
     videoExportLocation: normalizeExportLocation(raw.videoExportLocation, defaultSettings.videoExportLocation),
     screenshotLocation: normalizeExportLocation(raw.screenshotLocation, defaultSettings.screenshotLocation),
     thirdPartyLsp: normalizeThirdPartyLsp(raw.thirdPartyLsp),
+    plugins: normalizePlugins(raw.plugins, raw.thirdPartyLsp),
   };
+}
+
+/**
+ * 预置插件是否启用: 优先看按插件 id 记录的显式配置, 未设置时看批量默认值, 最后默认启用。
+ */
+export function isBuiltinPluginEnabled(preferences: PluginPreferences, pluginId: string): boolean {
+  return preferences.builtinEnabled[pluginId] ?? preferences.builtinEnabled['*'] ?? true;
 }
 
 /** 语言服务设置做最小校验: 形状不对就回默认值, 单个坏条目直接丢弃。 */
 function normalizeThirdPartyLsp(raw: unknown): ThirdPartyLspPreferences {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...defaultSettings.thirdPartyLsp, configs: {}, localPlugins: [] };
+    return { ...defaultSettings.thirdPartyLsp, configs: {} };
   }
   const value = raw as Record<string, unknown>;
-  const localPlugins: LocalPluginEntry[] = [];
-  if (Array.isArray(value.localPlugins)) {
-    const seen = new Set<string>();
-    for (const entry of value.localPlugins) {
-      if (!entry || typeof entry !== 'object') continue;
-      const path = (entry as Partial<LocalPluginEntry>).path;
-      if (typeof path !== 'string' || !path.trim() || seen.has(path)) continue;
-      seen.add(path);
-      localPlugins.push({
-        path,
-        enabled: typeof (entry as Partial<LocalPluginEntry>).enabled === 'boolean' ? entry.enabled : true,
-      });
-    }
-  }
   const externalServiceId =
     typeof value.externalServiceId === 'string' && NAMESPACED_SERVICE_ID.test(value.externalServiceId)
       ? value.externalServiceId
       : null;
   return {
-    builtinEnabled: typeof value.builtinEnabled === 'boolean' ? value.builtinEnabled : false,
+    builtinEnabled:
+      typeof value.builtinEnabled === 'boolean' ? value.builtinEnabled : defaultSettings.thirdPartyLsp.builtinEnabled,
     externalServiceId,
     configs: normalizeLspConfigs(value.configs),
-    localPlugins,
-    builtinPluginEnabled: typeof value.builtinPluginEnabled === 'boolean' ? value.builtinPluginEnabled : true,
   };
+}
+
+function normalizeLocalPlugins(raw: unknown): LocalPluginEntry[] {
+  const localPlugins: LocalPluginEntry[] = [];
+  if (!Array.isArray(raw)) return localPlugins;
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const path = (entry as Partial<LocalPluginEntry>).path;
+    if (typeof path !== 'string' || !path.trim() || seen.has(path)) continue;
+    seen.add(path);
+    localPlugins.push({
+      path,
+      enabled: typeof (entry as Partial<LocalPluginEntry>).enabled === 'boolean' ? entry.enabled : true,
+    });
+  }
+  return localPlugins;
+}
+
+/** 插件偏好规范化; 旧版存放在 thirdPartyLsp 下的插件字段会平滑迁移过来。 */
+function normalizePlugins(rawPlugins: unknown, rawLsp: unknown): PluginPreferences {
+  const current =
+    rawPlugins && typeof rawPlugins === 'object' && !Array.isArray(rawPlugins)
+      ? (rawPlugins as Record<string, unknown>)
+      : {};
+  const legacy =
+    rawLsp && typeof rawLsp === 'object' && !Array.isArray(rawLsp) ? (rawLsp as Record<string, unknown>) : {};
+
+  const localPlugins = normalizeLocalPlugins(current.localPlugins ?? legacy.localPlugins);
+
+  let builtinEnabled: Record<string, boolean> = {};
+  if (current.builtinEnabled && typeof current.builtinEnabled === 'object' && !Array.isArray(current.builtinEnabled)) {
+    for (const [key, value] of Object.entries(current.builtinEnabled as Record<string, unknown>)) {
+      if (key.trim() && typeof value === 'boolean') builtinEnabled[key] = value;
+    }
+  } else if (legacy.builtinPluginEnabled === false) {
+    // 旧版只有一个控制所有预置插件的布尔开关; 迁移为批量默认值, 后续单插件设置会覆盖它。
+    builtinEnabled = { '*': false };
+  }
+
+  const rawUpgrader = current.live2dUpgraderId ?? legacy.live2dUpgraderId;
+  const live2dUpgraderId =
+    typeof rawUpgrader === 'string' && NAMESPACED_SERVICE_ID.test(rawUpgrader) ? rawUpgrader : null;
+
+  return { localPlugins, builtinEnabled, live2dUpgraderId };
 }
 
 /**

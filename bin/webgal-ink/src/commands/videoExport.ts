@@ -170,6 +170,8 @@ export interface VideoExportOptions {
   /** 抗锯齿: off / standard / fast / ssaa2 / msaa4 / smaa。 */
   fxaa?: 'off' | 'standard' | 'fast' | 'ssaa2' | 'msaa4' | 'smaa';
   audioOnly?: boolean;
+  /** 使用已注册的升级器产物渲染 Cubism 2 立绘 (全内存, 不落磁盘)。 */
+  live2dUpgrade?: boolean;
 }
 
 export function videoProjectInfo(projectPath: string): Promise<VideoProjectInfo> {
@@ -240,6 +242,66 @@ export function videoExportLogPath(): Promise<string | null> {
 
 export function importCubismCore(source: string): Promise<VideoExportStatus> {
   return invoke<VideoExportStatus>('import_cubism_core', { source });
+}
+
+// -------- Live2D 升级器 (Cubism 2 -> Cubism 3, 全内存) --------
+
+/** 扫描到的 Cubism 2 模型描述; 交给升级器插件产出 V3 bundle。 */
+export interface Live2dV2Asset {
+  /** 计划资源键 (game/ 相对路径, `/` 分隔)。 */
+  assetKey: string;
+  /** V2 model.json 解析后的对象, 原样透传给插件。 */
+  modelJson: Record<string, unknown>;
+  /** model.json 所在目录 (game/ 相对, `/` 分隔; 根目录为空串)。 */
+  basePath: string;
+  /** model.json 引用文件的词法规范化 game/ 相对路径。 */
+  files: string[];
+}
+
+/** 扫描结果: 导出路线里将被引用的全部 Cubism 2 模型。 */
+export interface Live2dV2Scan {
+  assets: Live2dV2Asset[];
+}
+
+/** 扫描导出路线里的 Cubism 2 模型; 与预检同一套编译口径。 */
+export function videoLive2dV2Scan(
+  projectPath: string,
+  startScene?: string,
+  options?: VideoExportOptions
+): Promise<Live2dV2Scan> {
+  return invoke<Live2dV2Scan>('video_live2d_v2_scan', {
+    projectPath,
+    startScene: startScene && startScene.length > 0 ? startScene : null,
+    options: options ?? null,
+  });
+}
+
+/** 一次升级产物的登记参数。 */
+export interface Live2dUpgradeRegistration {
+  assetKey: string;
+  model3: unknown;
+  /** 文本产物 (motion3/exp3/physics3/cdi3); 键为相对路径。 */
+  textFiles: Record<string, string>;
+  /** 二进制产物相对路径与发送顺序; 第一项是 model3 引用的 moc3。 */
+  binaryFiles: string[];
+}
+
+export function live2dUpgradeBegin(registration: Live2dUpgradeRegistration): Promise<void> {
+  return invoke<void>('live2d_upgrade_begin', { registration });
+}
+
+/** 按 `binaryFiles` 声明的顺序发送一个二进制产物 (顶层 ArrayBuffer → Raw IPC)。 */
+export function live2dUpgradeBinary(bytes: ArrayBuffer): Promise<void> {
+  return invoke<void>('live2d_upgrade_binary', bytes);
+}
+
+export function live2dUpgradeCommit(): Promise<void> {
+  return invoke<void>('live2d_upgrade_commit');
+}
+
+/** 清空注册表; 导出对话框关闭时调用。 */
+export function live2dUpgradeClear(): Promise<void> {
+  return invoke<void>('live2d_upgrade_clear');
 }
 
 /** 取消正在运行的导出; 没有任务时返回 false。 */

@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use webgal_language_core::resource::{Live2dModel, Live2dModelKind, WmdlModel};
+use webgal_language_core::resource::{Live2dModel, Live2dModel2, Live2dModelKind, WmdlModel};
 
 /// Live2D 模型配置不可导出的原因。
 #[derive(Debug)]
@@ -21,6 +21,89 @@ impl fmt::Display for Live2dModelError {
             Self::Invalid(message) => formatter.write_str(message),
         }
     }
+}
+
+/// 扫描到的 Cubism 2 模型描述; 前端把它交给升级器插件产出 V3 内存 bundle。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live2dV2Asset {
+    /// 计划资源键 (`game/` 相对路径, `/` 分隔); 与升级产物的注册键一致。
+    pub asset_key: String,
+    /// model.json 解析后的 JSON 值, 原样透传给升级器插件。
+    pub model_json: serde_json::Value,
+    /// model.json 所在目录 (`game/` 相对, `/` 分隔; 根目录为空串)。
+    pub base_path: String,
+    /// model.json 引用文件的**词法规范化** `game/` 相对路径 (`/` 分隔)。
+    /// 引用可以带 `../` 越出模型目录; 规范化后仍越出 `game/` 的文件会被跳过。
+    pub files: Vec<String>,
+}
+
+/// 词法规范化路径: 解析 `.` 与 `..` 分量, 不访问文件系统。
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            component => out.push(component.as_os_str()),
+        }
+    }
+    out
+}
+
+/// 读取 V2 model.json 并汇总全部引用文件 (相对 `game_dir`, 词法规范化)。
+pub(crate) fn collect_v2_asset(
+    asset_key: &str,
+    path: &Path,
+    game_dir: &Path,
+) -> Result<Live2dV2Asset, Live2dModelError> {
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        Live2dModelError::Invalid(format!("无法读取 Live2D 模型 {}: {error}", path.display()))
+    })?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+        Live2dModelError::Invalid(format!(
+            "Live2D 模型配置解析失败 {}: {error}",
+            path.display()
+        ))
+    })?;
+    let model: Live2dModel2 = serde_json::from_value(value.clone()).map_err(|error| {
+        Live2dModelError::Invalid(format!(
+            "Cubism 2 模型配置解析失败 {}: {error}",
+            path.display()
+        ))
+    })?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let base_path = base_dir
+        .strip_prefix(game_dir)
+        .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+
+    let raw_refs = [&model.model]
+        .into_iter()
+        .chain(model.physics.iter())
+        .chain(model.textures.iter())
+        .chain(model.motions.values().flatten())
+        .chain(model.expressions.values());
+    let mut files: Vec<String> = Vec::new();
+    for raw in raw_refs {
+        let joined = base_dir.join(raw.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let normalized = lexical_normalize(&joined);
+        let Ok(relative) = normalized.strip_prefix(game_dir) else {
+            // 词法规范化后仍越出 game/: 升级插件读不到, 与 Python 管线的存在性检查一致跳过。
+            continue;
+        };
+        files.push(relative.to_string_lossy().replace('\\', "/"));
+    }
+    files.sort();
+    files.dedup();
+    Ok(Live2dV2Asset {
+        asset_key: asset_key.to_owned(),
+        model_json: value,
+        base_path,
+        files,
+    })
 }
 
 /// 读取并解析 model3.json; 非 Cubism3 或解析失败时返回原因。

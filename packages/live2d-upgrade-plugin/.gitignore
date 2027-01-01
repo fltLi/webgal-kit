@@ -1,0 +1,6 @@
+/node_modules/
+/dist/
+/vendor/live2d.min.js
+/local.complete.json
+/src/local/
+/tests-local/

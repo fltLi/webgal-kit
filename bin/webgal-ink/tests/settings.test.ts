@@ -8,7 +8,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { resolveProjectEngine } from '../src/lib/engine';
-import { defaultSettings, isBuiltinServiceActive, normalizeSettings } from '../src/lib/settings';
+import {
+  defaultSettings,
+  isBuiltinPluginEnabled,
+  isBuiltinServiceActive,
+  normalizeSettings,
+} from '../src/lib/settings';
 
 describe('normalizeSettings', () => {
   it('空数据回落到默认值', () => {
@@ -189,13 +194,16 @@ describe('normalizeSettings', () => {
     expect(fallback.screenshotLocation).toEqual({ mode: 'project', directory: '' });
   });
 
-  it('第三方语言服务默认使用内置服务, 补充开关关闭, 预置插件启用', () => {
+  it('第三方语言服务默认使用内置服务, 补充开关关闭; 插件默认配置独立存放', () => {
     expect(normalizeSettings({}).thirdPartyLsp).toEqual({
       builtinEnabled: false,
       externalServiceId: null,
       configs: {},
+    });
+    expect(normalizeSettings({}).plugins).toEqual({
       localPlugins: [],
-      builtinPluginEnabled: true,
+      builtinEnabled: {},
+      live2dUpgraderId: null,
     });
   });
 
@@ -233,7 +241,43 @@ describe('normalizeSettings', () => {
       'g/h': { text: 'x', count: 2, enabled: true },
     });
     expect(settings.thirdPartyLsp).not.toHaveProperty('stdioServices');
-    expect(settings.thirdPartyLsp.localPlugins).toEqual([{ path: 'C:\\plugins\\a', enabled: false }]);
+    expect(settings.thirdPartyLsp).not.toHaveProperty('localPlugins');
+    expect(settings.plugins.localPlugins).toEqual([{ path: 'C:\\plugins\\a', enabled: false }]);
+  });
+
+  it('把旧版放在 thirdPartyLsp 下的插件字段迁移到 plugins, 且新字段优先', () => {
+    const migrated = normalizeSettings({
+      thirdPartyLsp: {
+        builtinPluginEnabled: false,
+        live2dUpgraderId: 'fltLi/live2d-upgrade',
+        localPlugins: [{ path: 'C:\\plugins\\up', enabled: true }],
+      } as never,
+    });
+    expect(migrated.plugins.localPlugins).toEqual([{ path: 'C:\\plugins\\up', enabled: true }]);
+    expect(migrated.plugins.live2dUpgraderId).toBe('fltLi/live2d-upgrade');
+    expect(isBuiltinPluginEnabled(migrated.plugins, 'any/preset')).toBe(false);
+    expect(isBuiltinPluginEnabled(migrated.plugins, 'fltLi/live2d-upgrade')).toBe(false);
+
+    // 单独启用语言工具后, 升级器仍受批量默认值控制, 两者互不影响。
+    migrated.plugins.builtinEnabled['xiaoxustudio/webgal-language-tools'] = true;
+    expect(isBuiltinPluginEnabled(migrated.plugins, 'xiaoxustudio/webgal-language-tools')).toBe(true);
+    expect(isBuiltinPluginEnabled(migrated.plugins, 'fltLi/live2d-upgrade')).toBe(false);
+
+    const explicit = normalizeSettings({
+      thirdPartyLsp: {
+        localPlugins: [{ path: 'C:\\old', enabled: true }],
+        live2dUpgraderId: 'old/up',
+      } as never,
+      plugins: {
+        localPlugins: [{ path: 'C:\\new', enabled: false }],
+        builtinEnabled: { 'a/p': false, bad: 'yes' } as unknown as Record<string, boolean>,
+        live2dUpgraderId: 'fltLi/live2d-upgrade',
+      },
+    });
+    expect(explicit.plugins.localPlugins).toEqual([{ path: 'C:\\new', enabled: false }]);
+    expect(explicit.plugins.live2dUpgraderId).toBe('fltLi/live2d-upgrade');
+    expect(isBuiltinPluginEnabled(explicit.plugins, 'a/p')).toBe(false);
+    expect(isBuiltinPluginEnabled(explicit.plugins, 'other/p')).toBe(true);
   });
 
   it('第三方语言服务保留合法的命名空间服务 ID', () => {

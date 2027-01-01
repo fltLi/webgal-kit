@@ -27,6 +27,7 @@
   import EngineTemplateManager from './EngineTemplateManager.svelte';
   import Icon from './Icon.svelte';
   import Input from './Input.svelte';
+  import Live2dUpgraderSettings from './Live2dUpgraderSettings.svelte';
   import PluginManager from './PluginManager.svelte';
   import Select from './Select.svelte';
   import SwitchRow from './SwitchRow.svelte';
@@ -431,6 +432,7 @@
             {:else}
               <p class="muted">检测中…</p>
             {/if}
+            <Live2dUpgraderSettings />
           </section>
         {:else if appStore.settingsCategory === 'plugins'}
           <PluginManager />

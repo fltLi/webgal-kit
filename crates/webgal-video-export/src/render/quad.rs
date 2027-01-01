@@ -352,6 +352,28 @@ impl QuadRenderer {
                 rgba.len()
             )));
         }
+        // GPU 对单轴纹理尺寸有上限 (常见 8192), 例如超长竖图背景 1763×12301。
+        // 等比缩小到上限内: 几何仍按原宽高比摆放, 画面等价, 避免 create_texture 直接 panic。
+        let limit = gpu.device.limits().max_texture_dimension_2d.max(1);
+        let resized = if width > limit || height > limit {
+            let scale = (f64::from(limit) / f64::from(width.max(height))).min(1.0);
+            let new_width = ((f64::from(width) * scale).floor() as u32).max(1);
+            let new_height = ((f64::from(height) * scale).floor() as u32).max(1);
+            let source = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+                .ok_or_else(|| RenderError::Asset("贴图数据尺寸不一致".to_owned()))?;
+            Some(image::imageops::resize(
+                &source,
+                new_width,
+                new_height,
+                image::imageops::FilterType::Triangle,
+            ))
+        } else {
+            None
+        };
+        let (width, height, rgba) = match resized.as_ref() {
+            Some(image) => (image.width(), image.height(), image.as_raw().as_slice()),
+            None => (width, height, rgba),
+        };
         let padded_row = frame::aligned_row(width * 4, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let padded = frame::pad_rows(
             rgba,

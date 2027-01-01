@@ -22,10 +22,18 @@ pub struct DecodedImage {
 
 /// 从文件解码一张图片。
 pub fn decode(path: &Path) -> Result<DecodedImage> {
-    let image = image::open(path)
-        .map_err(|error| {
-            MediaError::InvalidConfig(format!("无法解码图片 {}: {error}", path.display()))
-        })?
+    let bytes = std::fs::read(path).map_err(|error| {
+        MediaError::InvalidConfig(format!("无法读取图片 {}: {error}", path.display()))
+    })?;
+    decode_bytes(&bytes).map_err(|error| {
+        MediaError::InvalidConfig(format!("无法解码图片 {}: {error}", path.display()))
+    })
+}
+
+/// 从内存字节解码一张图片 (升级器产物)。
+pub fn decode_bytes(bytes: &[u8]) -> Result<DecodedImage> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|error| MediaError::InvalidConfig(format!("无法解码图片字节: {error}")))?
         .to_rgba8();
     let (width, height) = image.dimensions();
     Ok(DecodedImage {

@@ -41,6 +41,7 @@ pub use error::*;
 pub mod api;
 pub mod config;
 pub mod error;
+pub mod live2d_bundle;
 pub mod media;
 pub mod plan;
 pub mod project;

@@ -15,7 +15,7 @@
     "format": "prettier --plugin=prettier-plugin-svelte --write \"src/**/*.{ts,svelte,css}\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \"*.{json,js,cjs,mjs,ts}\"",
     "format-check": "prettier --plugin=prettier-plugin-svelte --check \"src/**/*.{ts,svelte,css}\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \"*.{json,js,cjs,mjs,ts}\"",
     "dev": "bun run build:plugin-worker && vite dev",
-    "build:plugin-worker": "bun run --cwd ../../packages/webgal-language-tools-plugin build",
+    "build:plugin-worker": "bun run --cwd ../../packages/webgal-language-tools-plugin build && bun run --cwd ../../packages/live2d-upgrade-plugin build",
     "build:screenshot-bridge": "bun scripts/build-screenshot-bridge.mjs",
     "build": "bun run build:plugin-worker && bun run build:screenshot-bridge && vite build",
     "preview": "vite preview",
