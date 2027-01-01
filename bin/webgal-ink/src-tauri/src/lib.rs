@@ -31,6 +31,9 @@ pub fn run() {
         .manage(Mutex::new(PreviewState::new()))
         .manage(Arc::new(VoiceState::default()))
         .manage(Arc::new(service::video_export::VideoExportState::default()))
+        .manage(Arc::new(
+            service::video_export::Live2dUpgradeState::default(),
+        ))
         .manage(Arc::new(service::snapshot::SnapshotState::default()))
         .invoke_handler(tauri::generate_handler![
             service::browser::open_devtools,
@@ -87,6 +90,11 @@ pub fn run() {
             service::video_export::video_export_log_path,
             service::video_export::video_project_info,
             service::video_export::video_route_preview,
+            service::video_export::video_live2d_v2_scan,
+            service::video_export::live2d_upgrade_begin,
+            service::video_export::live2d_upgrade_binary,
+            service::video_export::live2d_upgrade_commit,
+            service::video_export::live2d_upgrade_clear,
             service::video_export::import_cubism_core,
             service::startup::startup_project_path,
             service::voice::voice_detect_runtime,
