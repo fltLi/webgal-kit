@@ -27,6 +27,7 @@
     cancelVideoExport,
     exportVideo,
     isVideoExportCancelled,
+    live2dUpgradeClear,
     videoExportEncoderCapabilities,
     videoExportErrorText,
     videoExportLogPath,
@@ -44,6 +45,7 @@
   } from '../commands/videoExport';
   import { moveToTrash } from '../commands/server';
   import { requestConfirm } from '../confirm';
+  import { isLive2dPrefetchCancelled, prefetchLive2dUpgrades } from '../live2d/prefetch';
   import { fs } from '../lib/fs';
   import { browserRelativePath, joinPath } from '../lib/paths';
   import { numberedOutputName, outputNameForScene } from '../lib/video-output';
@@ -140,6 +142,9 @@
   const warningSummary = $derived(summarizeWarnings(warnings, 5));
   let notice = $state('');
 
+  /* Live2D 升级器插件 id; 选定时, 导出开始后先把路线里的 Cubism 2 模型升级进内存。 */
+  let upgraderId = '';
+
   let outputDirectory = $state('');
   let outputName = $state('');
   let outputNameEdited = $state(false);
@@ -199,6 +204,10 @@
   let progressFps = $state(0);
   /** 当前阶段: plan / init / render / finalize / audio。 */
   let progressPhase = $state('');
+  /** 立绘升级阶段的整体进度 (0..100) 与已完成模型数。 */
+  let upgradePercent = $state(0);
+  let upgradeDone = $state(0);
+  let upgradeTotal = $state(0);
   /** 导出日志路径; 失败页用来打开现场。 */
   let logPath = $state('');
   /** 成片播放失败时的提示 (文件被占用/损坏/解码器拒绝时给用户一条出路)。 */
@@ -209,6 +218,8 @@
   let finishedAt = $state(0);
   let tick = $state(0);
   let cancelRequested = $state(false);
+  /** 升级预取的取消控制器; 点取消或关闭对话框时立即终止升级 Worker。 */
+  let upgradeAbort: AbortController | null = null;
   let resultPath = $state('');
 
   /* 导出完成后, 预览位置变成成片播放器; WAV 用 audio 控件。
@@ -278,9 +289,11 @@
   const percent = $derived(
     phase === 'done'
       ? 100
-      : progressTotal > 0
-        ? Math.max(0, Math.min(100, Math.round((progressCurrent / progressTotal) * 100)))
-        : 0
+      : progressPhase === 'upgrade'
+        ? upgradePercent
+        : progressTotal > 0
+          ? Math.max(0, Math.min(100, Math.round((progressCurrent / progressTotal) * 100)))
+          : 0
   );
   const elapsedSeconds = $derived.by(() => {
     if (startedAt === 0) return 0;
@@ -317,6 +330,8 @@
     if (cancelRequested) return '正在取消…';
     if (phase !== 'working') return '';
     switch (progressPhase) {
+      case 'upgrade':
+        return upgradeTotal > 0 ? `正在升级 Live2D 立绘 (${upgradeDone}/${upgradeTotal})` : '正在升级 Live2D 立绘';
       case 'plan':
         return '正在编译计划';
       case 'init':
@@ -421,7 +436,11 @@
 
   /** 预检与导出提交共用同一份选项映射, 避免"预检看到的"和"真正导出的"对不上。 */
   function currentOptions(): VideoExportOptions {
-    return buildExportOptions(formValues(), { selected, stopped: stoppedKeys() });
+    return {
+      ...buildExportOptions(formValues(), { selected, stopped: stoppedKeys() }),
+      // 配置了升级器就声明启用: 后端没注册产物时按原始口径报 Cubism2 错误。
+      live2dUpgrade: upgraderId !== '',
+    };
   }
 
   /** 当前对话框里的导出参数快照; 设置落盘用这一份口径。 */
@@ -564,10 +583,15 @@
     }
     void refreshLogPath();
     void refreshEncoderCapabilities();
+    upgraderId = appStore.settings.plugins.live2dUpgraderId ?? '';
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', flushPreferences);
       for (const unlisten of unlisteners) unlisten();
+      // 升级产物只存在于本次导出会话; 关闭对话框立即中止并释放。
+      upgradeAbort?.abort();
+      upgraderId = '';
+      void live2dUpgradeClear().catch(() => {});
     };
   });
 
@@ -787,7 +811,58 @@
     actualBitrateKbps = 0;
 
     try {
-      const result = await exportVideo(source, target, startScene, currentOptions());
+      if (upgraderId) {
+        // 升级只发生在导出阶段: 开始导出后先把路线里的 Cubism 2 模型升级进内存。
+        progressPhase = 'upgrade';
+        upgradePercent = 0;
+        upgradeDone = 0;
+        upgradeTotal = 0;
+        await live2dUpgradeClear().catch(() => {});
+        const abortController = new AbortController();
+        upgradeAbort = abortController;
+        try {
+          await prefetchLive2dUpgrades(
+            source,
+            startScene,
+            currentOptions(),
+            upgraderId,
+            (progress) => {
+              upgradeDone = progress.done;
+              upgradeTotal = progress.total;
+              upgradePercent = Math.max(0, Math.min(100, Math.round(progress.ratio * 100)));
+            },
+            { signal: abortController.signal }
+          );
+        } catch (error) {
+          if (cancelRequested || abortController.signal.aborted || isLive2dPrefetchCancelled(error)) {
+            await live2dUpgradeClear().catch(() => {});
+            startedAt = 0;
+            finishedAt = 0;
+            phase = 'idle';
+            notice = '已取消导出。';
+            return;
+          }
+          throw new Error(`Live2D 立绘升级失败: ${videoExportErrorText(error)}`);
+        } finally {
+          if (upgradeAbort === abortController) upgradeAbort = null;
+        }
+        if (cancelRequested) {
+          await live2dUpgradeClear().catch(() => {});
+          startedAt = 0;
+          finishedAt = 0;
+          phase = 'idle';
+          notice = '已取消导出。';
+          return;
+        }
+        progressPhase = 'plan';
+      }
+      let result;
+      try {
+        result = await exportVideo(source, target, startScene, currentOptions());
+      } finally {
+        // 导出结束即释放内存产物; 下次导出会重新升级。
+        if (upgraderId) void live2dUpgradeClear().catch(() => {});
+      }
       resultPath = result.output;
       if (result.encoder) actualEncoder = result.encoder;
       // 实测产物大小与码率: 完成页据此对照配置里的"码率"预设。
@@ -911,6 +986,8 @@
   async function cancel(): Promise<void> {
     if (cancelRequested) return;
     cancelRequested = true;
+    // 先同步中止升级阶段 (terminate 升级 Worker), 再通知后端取消渲染阶段。
+    upgradeAbort?.abort();
     try {
       await cancelVideoExport();
     } catch (error) {

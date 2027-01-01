@@ -7539,6 +7539,15 @@ body.path-dragging * {
   min-width: 0;
 }
 
+/* 开关不参与收缩, 标签不换行 ("锁定当前场景" 在窄行里会被折成两行) */
+.video-start-row > .switch-row {
+  flex: 0 0 auto;
+}
+
+.video-start-row .switch-row-label {
+  white-space: nowrap;
+}
+
 .video-output-name-row {
   display: flex;
   min-width: 0;
@@ -7789,13 +7798,17 @@ button.export-footer-status:hover {
   color: var(--app-muted);
 }
 
-/* 开关也走同一套网格: 每格只放一个复选框, 与输入框对齐 */
-/* 开关行: 从左往右排, 换行后仍与标题左对齐 (不放进参数网格, 否则每格居中) */
+/* 开关也走同一套网格: 每格一项, 与上方下拉/输入框逐列对齐 */
 .video-switches {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px 16px;
   align-items: center;
-  gap: 14px 40px;
+}
+
+/* 演出页上方是固定三列, 开关行沿用同一列宽 */
+.video-performance-grid + .video-switches {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 /*
@@ -7833,6 +7846,7 @@ button.export-footer-status:hover {
   border-radius: 6px;
 }
 
+/* 立绘升级阶段的细粒度进度说明: 画面区居中换行展示 */
 .video-preview img {
   width: 100%;
   height: 100%;
@@ -7895,13 +7909,14 @@ button.export-footer-status:hover {
 
 .export-progress-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 12px;
+  overflow: hidden;
   color: var(--app-muted);
   font-size: 12px;
 }
 
-/* 允许项与项之间换行, 但不要把“12 / 300 帧”这类单项拆开。 */
+/* 进度信息始终单行, 单项不折行。 */
 .export-progress-meta > span {
   white-space: nowrap;
 }
