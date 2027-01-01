@@ -56,11 +56,14 @@
 | `packages/webgal-novel-preprocess` | 小说文本预处理（纯逻辑库） |
 | `packages/webgal-ink-sdk` | 插件 SDK（公开, 以 Git 引用、不发 npm）: 插件清单与配置 schema 契约、Worker 运行时; 当前只覆盖语言服务 |
 | `packages/webgal-language-tools-plugin` | 私有预置插件 (`private`): 把上游 `webgal-language-tools` 打成单个浏览器 Worker; 清单 `webgal-ink-plugin.json` 是唯一来源 |
+| `packages/live2d-upgrade-plugin` | Live2D V2 立绘升级器插件: IR/算法/JSON 转换层与可插拔适配端口 (解码/编码/帧读取); 本地适配实现放在 `src/local/`, 有 `local.complete.json` (`mode = complete`) 且构建完成时注册为内置升级器 |
 | `website/` | 宣传页（SvelteKit 静态站，预渲染），经 `.github/workflows/deploy.yml` 发布到 GitHub Pages |
 | `scripts/` | 仓库级 mjs 脚本（源码构成普查等） |
 
 编辑器前端按职责分目录：`routes/` 装配、`state/` 全局状态、`ui/` 自绘组件、`commands/` 后端调用封装、
 `lib/` 无 UI 基础设施、`lsp/` 语言服务客户端、`editor/` 编辑行为，其余按领域命名。
+其中 `plugins/` 是能力无关的插件注册表、Worker 工厂与能力客户端入口（`registry.ts` / `worker.ts` / `host.ts`），
+插件安装与启停设置放在顶层 `settings.plugins`；`live2d/` 放立绘升级预取等领域逻辑，`lsp/` 只保留语言服务会话与编辑协议逻辑。
 
 视频导出：`webgal-ink` 或 `kit video` → `webgal-video-export` →
 wgpu 离屏渲染 + 用户自装 ffmpeg 编码 / 封装。Windows / macOS / Linux 共用同一实现。
@@ -146,8 +149,8 @@ cargo run -p webgal-kit -- video <项目> --dry-run   # 只编译计划
 11. **新增顶层模块目录**（新的 `bin/xxx` 或 `packages/xxx`）要接进根 `package.json` 的
     `install` / `check` / `build:web` 编排，否则本地与 CI 都不会检查它。
 12. **插件契约只在 SDK 定义**：清单类型、配置 schema、协议消息与能力枚举只写在
-    `packages/webgal-ink-sdk/src/lsp.ts`；Ink 与预置插件都从 SDK 导入, 不复制字段。协议含义变化时递增
-    `INK_PLUGIN_PROTOCOL_VERSION`, 同时更新清单的 `protocolVersion`。
+    `packages/webgal-ink-sdk/src/lsp.ts`（Live2D 升级器的运行时封装在 `live2d.ts`）；Ink 与预置插件都从 SDK 导入,
+    不复制字段。协议含义变化时递增 `INK_PLUGIN_PROTOCOL_VERSION`, 同时更新清单的 `protocolVersion`。
 13. **预置插件清单只写 JSON**：`packages/webgal-language-tools-plugin/webgal-ink-plugin.json` 是唯一来源,
     Ink 直接导入并用 SDK 校验, 不在 TS 里另写一份。插件身份与作者使用 `作者名/名称` 与作者列表, 原作者在前、
     改编或维护者随后。

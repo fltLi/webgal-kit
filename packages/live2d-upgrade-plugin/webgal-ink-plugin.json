@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "fltLi/live2d-upgrade",
+  "name": "Live2D V2 立绘升级器",
+  "version": "0.1.0",
+  "description": "升级不支持的 Live2D V2 立绘，供视频导出时使用。",
+  "authors": ["fltLi"],
+  "protocolVersion": 1,
+  "worker": "dist/worker.js",
+  "live2d": {
+    "id": "fltLi/live2d-upgrade",
+    "name": "Live2D V2 立绘升级器"
+  }
+}

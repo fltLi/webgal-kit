@@ -79,6 +79,7 @@ const MODULE_GROUPS = [
   ['packages/webgal-novel-preprocess', 'packages/webgal-novel-preprocess'],
   ['packages/webgal-ink-sdk', 'packages/webgal-ink-sdk'],
   ['packages/webgal-language-tools-plugin', 'packages/webgal-language-tools-plugin'],
+  ['packages/live2d-upgrade-plugin', 'packages/live2d-upgrade-plugin'],
   ['website', 'website'],
 ];
 

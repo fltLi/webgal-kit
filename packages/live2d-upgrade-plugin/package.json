@@ -1,0 +1,35 @@
+{
+  "name": "live2d-upgrade-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "author": "fltLi",
+  "description": "WebGAL Ink plugin: upgrade Cubism 2 Live2D models to Cubism 3 in memory for video export.",
+  "license": "MPL-2.0",
+  "exports": {
+    "./manifest": "./webgal-ink-plugin.json",
+    "./worker": "./dist/worker.js"
+  },
+  "scripts": {
+    "lint": "eslint src tests --ext .ts",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\" \"docs/**/*.md\" \"*.{json,md,js,cjs,mjs,ts}\"",
+    "format-check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\" \"docs/**/*.md\" \"*.{json,md,js,cjs,mjs,ts}\"",
+    "check": "bun run format-check && bun run lint && bun run type-check && bun run test",
+    "build": "bun run --cwd ../webgal-ink-sdk build && bun build.mjs",
+    "build:stub": "bun run --cwd ../webgal-ink-sdk build && bun build.mjs --mode=stub",
+    "build:complete": "bun run --cwd ../webgal-ink-sdk build && bun build.mjs --mode=complete"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.8.1",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.9.6",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.67.0",
+    "vitest": "^3.0.0",
+    "webgal-ink-sdk": "file:../webgal-ink-sdk"
+  }
+}
