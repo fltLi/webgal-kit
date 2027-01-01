@@ -613,6 +613,9 @@ impl SceneRenderer {
         let base = wmdl_path.parent().unwrap_or_else(|| Path::new(""));
         let mesh_layer = self.mesh_layer_counter;
         self.mesh_layer_counter += 1;
+        // WMDL 里的偏移是脚本舞台 (默认 2560x1440) 像素, 导出画面可能更小;
+        // 与 transform.position 一样按 coordinate_scale 换算, 否则 720p 下偏移会翻倍。
+        let scale = scene.meta.coordinate_scale;
         for (index, (path, offset_x, offset_y)) in
             wmdl_model_entries(&config).into_iter().enumerate()
         {
@@ -633,8 +636,8 @@ impl SceneRenderer {
                     figure: &mask_figure,
                     layer,
                     offset: Live2dOffset {
-                        x: offset_x as f32,
-                        y: offset_y as f32,
+                        x: offset_x as f32 * scale,
+                        y: offset_y as f32 * scale,
                     },
                     mesh_layer: Some(mesh_layer),
                     disable_filters: scene.meta.disable_filters,

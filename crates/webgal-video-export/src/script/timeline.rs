@@ -273,6 +273,7 @@ impl<'a> Compiler<'a> {
                     fps_den: 1,
                     font_scale: config.font_scale,
                     disable_filters: config.disable_filters,
+                    coordinate_scale,
                     ..Meta::default()
                 },
                 ..Plan::default()

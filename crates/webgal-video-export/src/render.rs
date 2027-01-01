@@ -555,6 +555,13 @@ fn scene_from_plan(plan: &Plan) -> Scene {
         } else {
             1.0
         },
+        coordinate_scale: if plan.meta.coordinate_scale.is_finite()
+            && plan.meta.coordinate_scale > 0.0
+        {
+            plan.meta.coordinate_scale
+        } else {
+            1.0
+        },
     };
     Scene {
         meta,
